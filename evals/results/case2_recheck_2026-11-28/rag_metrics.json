@@ -1,0 +1,34 @@
+{
+  "summary": {
+    "questions": 23,
+    "refusal_accuracy": 1.0,
+    "correct_refusals": 1.0,
+    "false_refusals": 0.0,
+    "source_hit": 1.0,
+    "key_facts": 1.0,
+    "no_forbidden": 1.0,
+    "citations_ok": 1.0,
+    "judge_correctness": 0.9117647058823529,
+    "faithfulness": 0.7794117647058824,
+    "failed": 0,
+    "judge_errors": 0,
+    "latency_p50_ms": 13213,
+    "latency_p95_ms": 15964,
+    "cost_per_1000_questions_usd": 0.45966521739130434,
+    "judge_cost_usd": 0.0059586000000000005,
+    "prompt": "rag_answer/v2",
+    "prompt_sha": "283b34560cb1",
+    "model": "openai/gpt-4o-mini",
+    "judge": "anthropic/claude-haiku-5.5"
+  },
+  "thresholds": {
+    "refusal_accuracy": 0.85,
+    "source_hit": 0.85,
+    "key_facts": 0.8,
+    "citations_ok": 0.95,
+    "judge_correctness": 0.75,
+    "faithfulness": 0.75,
+    "failed_max": 0
+  },
+  "failures": []
+}

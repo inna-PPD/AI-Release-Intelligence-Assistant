@@ -150,6 +150,8 @@ def main() -> int:
     ag.add_argument("question")
     ag.add_argument("--faults", help="імітація збоїв, напр. 503:get_release (за замовчуванням — змінна FAULTS)")
     ag.add_argument("--trace", action="store_true", help="показати trace: кроки, виклики інструментів, помилки")
+    ch = sub.add_parser("chat", help="кейс 3: діалог з агентом — пам'ять розмови, /good, /bad <виправлення>, /memory")
+    ch.add_argument("--faults", help="імітація збоїв, напр. 503:get_release")
     ae = sub.add_parser("agent-eval", help="кейс 3: набір задач агента → evals/results/agent/")
     ae.add_argument("--only", help="id задач через кому, напр. a01,a14")
     ae.add_argument("--runs", type=int, default=1, help="скільки разів прогнати набір (результат моделі плаває)")
@@ -176,6 +178,8 @@ def main() -> int:
         return 0
     if args.command == "agent":
         return cmd_agent(args)
+    if args.command == "chat":
+        return cmd_chat(args)
     if args.command == "agent-eval":
         from src.agent.evals import run_agent_eval
         return run_agent_eval(only=args.only.split(",") if args.only else None, runs=args.runs)
@@ -250,6 +254,55 @@ def cmd_agent(args) -> int:
         print()
     print(result.render())
     return 0 if result.status != "failed" else 1
+
+
+CHAT_HELP = """Команди: /good — відповідь добра · /bad <як мало бути> — виправлення, агент запам'ятає
+/rule <правило> — правило для всіх відповідей · /memory — що зараз у пам'яті · /forget — стерти уроки · /exit"""
+
+
+def cmd_chat(args) -> int:
+    import os
+
+    from src.agent.factory import build_agent, build_session, close_shared
+
+    session = build_session(build_agent(confirm=confirm_in_console, faults=args.faults or os.getenv("FAULTS")))
+    print("Агент Release Intelligence. " + CHAT_HELP)
+    while True:
+        try:
+            line = input("\nВи: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not line:
+            continue
+        cmd, _, rest = line.partition(" ")
+        try:
+            if cmd == "/exit":
+                break
+            if cmd == "/good":
+                session.rate("up")
+                print("👍 збережено")
+            elif cmd in ("/bad", "/rule"):
+                item = session.rate("down", rest or None, scope="global" if cmd == "/rule" else "question")
+                print(f"👎 збережено як урок {item['id']}" + ("" if rest else " (без виправлення — лише в кандидати тестів)"))
+            elif cmd == "/memory":
+                c = session.conversation
+                print(f"Розмова: {len(c.turns)} повідомлень, ~{c.tokens()} токенів, стискань {c.compactions}")
+                if c.summary:
+                    print("Підсумок:\n" + c.summary)
+                lessons = [i for i in session.feedback.items() if i["correction"]]
+                print(f"Уроки з відгуків ({len(lessons)}):" if lessons else "Уроків з відгуків немає.")
+                for i in lessons:
+                    print(f"  {i['id']} [{i['created_at'][:10]}, {i['scope']}] {i['correction']}")
+            elif cmd == "/forget":
+                print(f"Видалено уроків: {session.feedback.forget()}")
+            elif cmd.startswith("/"):
+                print(CHAT_HELP)
+            else:
+                print("\nАгент: " + session.ask(line).render())
+        except ValueError as e:
+            print(f"⚠ {e}")
+    close_shared()
+    return 0
 
 
 def cmd_rag_eval(args) -> int:

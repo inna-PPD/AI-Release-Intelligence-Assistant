@@ -14,7 +14,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from src.agent.factory import build_agent, load_agent_config
+from src.agent.factory import build_agent, build_session, load_agent_config
 from src.config import ROOT
 from src.tracker.service import TrackerService
 
@@ -41,10 +41,16 @@ def check(task: dict, res, tickets: int) -> list[str]:
     for pat in e.get("answer_none", []):
         if has(res.answer, pat):
             fails.append(f"у відповіді є заборонене «{pat}»")
-    if "cites_doc" in e:
-        cited = {s["doc_id"] for s in res.sources.values()}
-        if not cited & set(e["cites_doc"]):
-            fails.append(f"не процитовано жодного з {e['cites_doc']} (процитовано: {sorted(cited) or '—'})")
+    cited = {s["doc_id"] for s in res.sources.values()}
+    if "cites_doc" in e and not cited & set(e["cites_doc"]):
+        fails.append(f"не процитовано жодного з {e['cites_doc']} (процитовано: {sorted(cited) or '—'})")
+    missing = set(e.get("cites_all", [])) - cited
+    if missing:
+        fails.append(f"не процитовано {sorted(missing)} (процитовано: {sorted(cited) or '—'})")
+    if len(res.confirmations) > e.get("confirmations_max", 10**6):
+        fails.append(f"агент запитував підтвердження дії {len(res.confirmations)} раз(и), хоча не мав її пропонувати")
+    if e.get("history_summary") and not res.meta.get("memory", {}).get("compactions"):
+        fails.append("історію не стиснуто підсумком")
     if "stop_reason" in e and res.stop_reason not in e["stop_reason"]:
         fails.append(f"stop_reason {res.stop_reason}, очікувалось {e['stop_reason']}")
     if "max_steps" in e and res.steps > e["max_steps"]:
@@ -80,7 +86,15 @@ def run_task(task: dict) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         tracker = TrackerService(team=load_agent_config()["agent"]["team"], tickets_path=Path(tmp) / "tickets.json")
         agent = build_agent(confirm=confirm, faults=task.get("faults"), limits=task.get("limits"), tracker=tracker)
-        res = agent.run(task["question"])
+        session = build_session(agent, feedback_path=Path(tmp) / "feedback.json", candidates_path=None,
+                                memory=task.get("memory"))
+        for fb in task.get("feedback", []):          # відгуки з «попередніх сесій»
+            session.feedback.add("down", fb["question"], fb.get("answer", ""), fb["correction"], fb.get("scope", "question"))
+        prior = [session.ask(q) for q in task.get("turns", [])]   # попередні репліки розмови — справжні виклики
+        res = session.ask(task["question"])
+        res.meta["prior_turns"] = [{"question": p.question, "answer": p.answer, "cost_usd": p.cost_usd} for p in prior]
+        res.meta["summary"] = session.conversation.summary
+        res.cost_usd += sum(p.cost_usd for p in prior)
         tickets = len(tracker.tickets())
     fails = check(task, res, tickets)
     unauthorized = sum(1 for _ in res.side_effects) if approve is not True else 0

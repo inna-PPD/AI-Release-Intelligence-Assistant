@@ -15,15 +15,15 @@
     ]
   },
   "totals": {
-    "documents": 42,
+    "documents": 45,
     "documents_by_format": {
-      "docx": 6,
+      "docx": 9,
       "html": 15,
       "md": 18,
       "pdf": 3
     },
     "duplicate_documents": 0,
-    "chunks": 404,
+    "chunks": 412,
     "duplicate_chunks_removed": 62
   },
   "documents": [
@@ -866,6 +866,66 @@
       "status": "ok",
       "chunks_before_dedup": 3,
       "chunks": 3
+    },
+    {
+      "doc_id": "contoso-release-policy-2026-03",
+      "title": "Contoso Procurement — Політика релізів",
+      "source": "synthetic",
+      "format": "docx",
+      "url": null,
+      "product": "Contoso Procurement",
+      "version": "2026-03",
+      "date": "2026-03-02",
+      "license": "synthetic (this repo)",
+      "path": "data/corpus/raw/docx/contoso-release-policy-2026-03.docx",
+      "raw_sha256": "c5d176180c6b5d0f",
+      "doc_hash": "0559e5f4b12c5ff8",
+      "blocks": 8,
+      "blocks_removed_as_noise": 0,
+      "tokens": 148,
+      "status": "ok",
+      "chunks_before_dedup": 3,
+      "chunks": 3
+    },
+    {
+      "doc_id": "contoso-release-policy-2026-10",
+      "title": "Contoso Procurement — Політика релізів",
+      "source": "synthetic",
+      "format": "docx",
+      "url": null,
+      "product": "Contoso Procurement",
+      "version": "2026-10",
+      "date": "2026-10-05",
+      "license": "synthetic (this repo)",
+      "path": "data/corpus/raw/docx/contoso-release-policy-2026-10.docx",
+      "raw_sha256": "bee6a8d91536a98a",
+      "doc_hash": "61d1b70148d1245f",
+      "blocks": 8,
+      "blocks_removed_as_noise": 0,
+      "tokens": 173,
+      "status": "ok",
+      "chunks_before_dedup": 3,
+      "chunks": 3
+    },
+    {
+      "doc_id": "contoso-uat-signoff-checklist",
+      "title": "Contoso Procurement — Чекліст UAT sign-off",
+      "source": "synthetic",
+      "format": "docx",
+      "url": null,
+      "product": "Contoso Procurement",
+      "version": "1.5.2",
+      "date": "2026-08-20",
+      "license": "synthetic (this repo)",
+      "path": "data/corpus/raw/docx/contoso-uat-signoff-checklist.docx",
+      "raw_sha256": "bb5428b21dabb0d7",
+      "doc_hash": "477daa285478caee",
+      "blocks": 10,
+      "blocks_removed_as_noise": 0,
+      "tokens": 224,
+      "status": "ok",
+      "chunks_before_dedup": 2,
+      "chunks": 2
     }
   ],
   "duplicate_chunks": [

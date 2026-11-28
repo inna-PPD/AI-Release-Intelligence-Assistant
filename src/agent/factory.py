@@ -47,6 +47,20 @@ def close_shared() -> None:
         _MCP = None
 
 
+def build_session(agent: Agent, feedback_path=None, candidates_path="default", memory: dict | None = None):
+    """Сесія з пам'яттю: Conversation (стискання тією ж моделлю) + FeedbackStore (runtime/feedback.json)."""
+    from src.agent.memory import CANDIDATES_PATH, FEEDBACK_PATH, Conversation, FeedbackStore, llm_summarizer
+    from src.agent.session import ChatSession
+
+    cfg = load_agent_config()
+    m = {**cfg["memory"], **(memory or {})}
+    conv = Conversation(llm_summarizer(agent.llm, cfg["agent"]["summary_prompt"]), budget_tokens=m["history_budget_tokens"],
+                        keep_last=m["keep_last"])
+    store = FeedbackStore(feedback_path or FEEDBACK_PATH, CANDIDATES_PATH if candidates_path == "default" else candidates_path,
+                          max_items=m["feedback_max_items"], ttl_days=m["feedback_ttl_days"], max_lessons=m["max_lessons"])
+    return ChatSession(agent, conv, store)
+
+
 def build_agent(confirm: Confirm | None = None, faults: str | None = None, limits: dict | None = None,
                 tracker: TrackerService | None = None, llm=None) -> Agent:
     cfg = load_agent_config()

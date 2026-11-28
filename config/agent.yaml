@@ -2,8 +2,9 @@
 
 agent:
   model: provider                 # openai/gpt-4o-mini через OpenRouter (tool calling)
-  system_prompt: agent_system/v2  # v1 — перший прогін (REPORT); v2 — тікет без зайвих перепитувань
-  tools: v2                       # prompts/agent_tools/v2.yaml
+  system_prompt: agent_system/v3  # v1 — перший прогін; v2 — тікет без перепитувань; v3 — agentic RAG, редакції, ін'єкції, пам'ять
+  tools: v3                       # prompts/agent_tools/v3.yaml
+  summary_prompt: agent_summary/v1
   team: procurement               # команда користувача: дефекти інших команд закриті
   tracker_backend: mcp            # mcp — get_release / list_defects / get_defect через MCP-сервер (src/mcp_server);
                                   # local — той самий TrackerService напряму (для порівняння й налагодження)
@@ -20,6 +21,13 @@ limits:                           # контроль виконання; при�
   tool_retries: 2                 # повтори безпечних (read-only) інструментів при timeout / 429 / 503
   backoff_s: 0.5                  # пауза 0.5 c, 1 c, … (експоненційна)
   max_same_call: 2                # той самий інструмент з тими самими аргументами — не більше 2 разів
+
+memory:                           # короткострокова — історія сесії; довгострокова — уроки з відгуків (src/agent/memory.py)
+  history_budget_tokens: 2000     # підсумок + повідомлення розмови в кожному запиті; більше — старе стискається
+  keep_last: 4                    # останні 2 пари «питання → відповідь» не стискаються
+  feedback_max_items: 30
+  feedback_ttl_days: 90           # старші уроки видаляються
+  max_lessons: 5                  # скільки уроків іде в один запит
 
 evals:
   tasks: evals/agent_tasks.jsonl
