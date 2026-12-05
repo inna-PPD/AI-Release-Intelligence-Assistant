@@ -15,6 +15,12 @@ BASE_URL = "https://openrouter.ai/api/v1"
 RETRYABLE = (APIConnectionError, APITimeoutError, RateLimitError)
 
 
+def cached(usage) -> int:
+    """Скільки вхідних токенів провайдер узяв з кешу промптів (OpenAI кешує префікс ≥ 1024 токенів автоматично)."""
+    details = getattr(usage, "prompt_tokens_details", None) if usage else None
+    return int(getattr(details, "cached_tokens", 0) or 0) if details else 0
+
+
 class OpenRouterClient:
     def __init__(self, model: str, timeout_s: float = 60, retries: int = 2):
         api_key = os.getenv("OPENROUTER_API_KEY")
@@ -85,7 +91,8 @@ class OpenRouterClient:
                 calls = [ToolCall(c.id, c.function.name, c.function.arguments or "{}") for c in (msg.tool_calls or [])]
                 return ChatResult(msg.content or "", calls, r.usage.prompt_tokens if r.usage else 0,
                                   r.usage.completion_tokens if r.usage else 0,
-                                  int((time.perf_counter() - start) * 1000))
+                                  int((time.perf_counter() - start) * 1000), model=self.name,
+                                  cached_tokens=cached(r.usage))
             if attempt < self.retries:
                 time.sleep(2 ** attempt)
         raise LLMError(f"{type(error).__name__}: {error}") from error
@@ -131,7 +138,8 @@ class OpenRouterClient:
                 return ChatResult("".join(content),
                                   [ToolCall(c["id"], c["name"], c["arguments"] or "{}") for _, c in sorted(calls.items())],
                                   usage.prompt_tokens if usage else 0, usage.completion_tokens if usage else 0,
-                                  int((time.perf_counter() - start) * 1000), ttft_ms=ttft, model=self.name)
+                                  int((time.perf_counter() - start) * 1000), ttft_ms=ttft, model=self.name,
+                                  cached_tokens=cached(usage))
             if sent:
                 break
             if attempt < self.retries:

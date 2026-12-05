@@ -246,3 +246,12 @@ def test_sync_run_uses_sync_client_even_if_async_exists(tmp_path):
         raise AssertionError("run() не повинен викликати achat")
     agent.llm.achat = achat
     assert agent.run("перше").answer == "sync" and agent.run("друге").answer == "sync"
+
+
+def test_cost_counts_provider_cached_tokens_at_cached_price():
+    """Числа з реального запиту: OpenRouter usage.cost = 0.0001599 при 2014 вхідних, з них 1920 з кешу, 3 вихідних."""
+    from src.extraction.pipeline import cost_usd
+    price = {"input": 0.15, "output": 0.60, "cached_input": 0.075}
+    assert cost_usd(2014, 3, price, cached_in=1920) == pytest.approx(0.0001599, abs=1e-9)
+    assert cost_usd(2014, 3, price) == pytest.approx(0.0003039, abs=1e-9)
+    assert cost_usd(2014, 3, {"input": 0.15, "output": 0.60}, cached_in=1920) == pytest.approx(0.0003039, abs=1e-9)

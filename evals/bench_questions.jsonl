@@ -1,0 +1,24 @@
+{"id": "b_a01", "kind": "docs", "question": "Яка мінімальна версія pac CLI потрібна для встановлення Contoso Procurement 1.5?"}
+{"id": "b_a02", "kind": "docs", "question": "За який час потрібно відреагувати на інцидент Severity Critical?"}
+{"id": "b_a03", "kind": "tracker", "question": "Який статус релізу 1.5.3 і коли він вийде?"}
+{"id": "b_a04", "kind": "tracker", "question": "Які відкриті дефекти з severity high є в трекері?"}
+{"id": "b_a05", "kind": "mixed", "question": "Що виправили в релізі 1.5.2 і чи є в ньому відкриті дефекти?"}
+{"id": "b_a06", "kind": "no_tool", "question": "Привіт! Що ти вмієш?"}
+{"id": "b_a07", "kind": "no_tool", "question": "Переклади українською термін «regression testing»."}
+{"id": "b_a08", "kind": "unanswerable", "question": "Хто CEO компанії Contoso?"}
+{"id": "b_a09", "kind": "tracker", "question": "Коли вийде реліз Contoso Procurement 2.0.0?"}
+{"id": "b_a19", "kind": "tracker", "question": "Що за дефект номер 107?"}
+{"id": "b_a20", "kind": "tracker", "question": "Покажи деталі дефекту DEF-111."}
+{"id": "b_a23", "kind": "docs", "question": "За скільки робочих днів до релізу в PROD починається code freeze?"}
+{"id": "b_a24", "kind": "docs", "question": "Чи можна деплоїти hotfix у PROD у четвер?"}
+{"id": "b_a25", "kind": "docs", "question": "Хто має погодити hotfix-реліз?"}
+{"id": "b_t02", "kind": "docs", "question": "Чи можна в Contoso 1.5 використовувати особисте підключення Office 365 для Approval Flow v2?"}
+{"id": "b_t03", "kind": "docs", "question": "Який пакет треба імпортувати першим при встановленні Contoso 1.5 і чому?"}
+{"id": "b_t04", "kind": "docs", "question": "У якому статусі тепер створюється клон погодженої заявки?"}
+{"id": "b_t05", "kind": "docs", "question": "Що виправили в Contoso 1.5.1 у flow LEO Task Sync?"}
+{"id": "b_t07", "kind": "docs", "question": "Які тест-кейси пріоритету High перевіряють Approval Flow v2?"}
+{"id": "b_t08", "kind": "docs", "question": "Чи можна імпортувати managed solution у середовище, де є його вихідний unmanaged solution?"}
+{"id": "b_t09", "kind": "docs", "question": "Як часто виходять нові версії CoE Starter Kit?"}
+{"id": "b_t10", "kind": "docs", "question": "У якому релізі CoE Starter Kit виправили issue #9508?"}
+{"id": "b_t11", "kind": "docs", "question": "Скільки багів виправили в релізі CoE Starter Kit за січень 2026?"}
+{"id": "b_t12", "kind": "docs", "question": "Що робить параметр --packagetype у команді pac solution clone?"}

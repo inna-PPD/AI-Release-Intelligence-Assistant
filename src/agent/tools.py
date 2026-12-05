@@ -11,6 +11,7 @@
 
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
@@ -113,6 +114,7 @@ class ToolContext:
     min_rerank_score: float = -1.0
     top_k: int = 5
     registry: SourceRegistry = field(default_factory=SourceRegistry)
+    stages: list = field(default_factory=list)  # етапи останнього виклику пошуку (мс) — цикл агента кладе їх у trace
     editions: dict | None = None      # кеш: документи з кількома редакціями (будується з чанків при першому пошуку)
 
 
@@ -124,8 +126,13 @@ _SEARCH_LOCK = threading.Lock()
 
 def search_docs(a: SearchDocsArgs, ctx: ToolContext) -> dict:
     filters = {k: v for k, v in (("product", a.product), ("version", a.version)) if v}
+    timings: dict = {}
+    t0 = time.perf_counter()
     with _SEARCH_LOCK:
-        hits = ctx.retriever.search(a.query, mode="hybrid_rerank", k=ctx.top_k, filters=filters or None)
+        timings["queue_ms"] = round((time.perf_counter() - t0) * 1000, 1)   # очікування іншого пошуку (насичення)
+        hits = ctx.retriever.search(a.query, mode="hybrid_rerank", k=ctx.top_k, filters=filters or None,
+                                    timings=timings)
+    ctx.stages.append(timings)
     results = []
     for h in hits:
         if h.scores.get("rerank", 0) < ctx.min_rerank_score:

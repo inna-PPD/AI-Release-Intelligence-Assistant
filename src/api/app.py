@@ -26,7 +26,8 @@ from src.config import ROOT
 
 
 def load_api_config() -> dict:
-    return yaml.safe_load((ROOT / "config" / "api.yaml").read_text(encoding="utf-8"))
+    """API_CONFIG — інший файл налаштувань (бенчмарк: config/api_bench.yaml без кешу й з високими лімітами)."""
+    return yaml.safe_load((ROOT / os.getenv("API_CONFIG", "config/api.yaml")).read_text(encoding="utf-8"))
 
 
 def parse_api_keys(raw: str | None) -> dict[str, str]:
@@ -108,12 +109,36 @@ def fingerprint(agent: Agent, corpus: str) -> dict:
             "tools": m.get("tools"), "team": getattr(agent.base_ctx.tracker, "team", None), "corpus": corpus}
 
 
+def stage_timings(res: AgentResult) -> dict[str, float]:
+    """Розклад затримки за trace: де саме пішов час (модель, інструменти, етапи пошуку)."""
+    t: dict[str, float] = {}
+
+    def add(k, v):
+        if v is not None:
+            t[k] = round(t.get(k, 0) + v, 1)
+    for e in res.trace:
+        if e["type"] == "llm" and "latency_ms" in e:
+            add("llm_ms", e["latency_ms"])
+            t["llm_calls"] = t.get("llm_calls", 0) + 1
+        elif e["type"] == "tool" and e.get("ok"):
+            add("tools_ms", e.get("latency_ms"))
+            for k, v in (e.get("stages") or {}).items():
+                if k.endswith("_ms"):
+                    add("search_" + k, v)
+    if res.meta.get("ttft_ms") is not None:
+        t["ttft_ms"] = res.meta["ttft_ms"]
+    t["total_ms"] = res.latency_ms
+    return t
+
+
 def to_response(res: AgentResult, trace_id: str, cached: bool = False) -> AskResponse:
     return AskResponse(trace_id=trace_id, answer=res.answer, status=res.status, stop_reason=res.stop_reason,
                        sources={k: {f: v.get(f) for f in ("title", "section", "version", "date")}
                                 for k, v in res.sources.items()},
                        cached=cached, steps=res.steps, cost_usd=round(res.cost_usd, 6), latency_ms=res.latency_ms,
-                       tools=[c["name"] for c in res.tool_calls])
+                       tools=[c["name"] for c in res.tool_calls], tokens_in=res.tokens_in, tokens_out=res.tokens_out,
+                       tokens_cached=res.meta.get("cached_tokens", 0),
+                       timings=stage_timings(res))
 
 
 def too_many(v: store.Verdict) -> HTTPException:
@@ -141,7 +166,7 @@ async def run_agent(agent: Agent, r, client: str, settings: dict, question: str,
     await store.budget_add(r, client, res.cost_usd, res.tokens_in + res.tokens_out)
     ok, why = store.cacheable(res)
     res.meta["cache"] = why
-    if ok:
+    if ok and settings["cache"]["enabled"]:
         await store.cache_set(r, key, res.to_dict(), settings["cache"]["ttl_s"])
     return res
 
@@ -150,7 +175,9 @@ def cached_response(data: dict, trace_id: str, t0: float) -> AskResponse:
     """Відповідь з кешу: нуль кроків і вартості, затримка — справжня (Redis), а не тієї першої відповіді."""
     res = AgentResult(**data)
     resp = to_response(res, trace_id, cached=True)
-    return resp.model_copy(update={"steps": 0, "cost_usd": 0.0, "latency_ms": int((time.perf_counter() - t0) * 1000)})
+    ms = int((time.perf_counter() - t0) * 1000)
+    return resp.model_copy(update={"steps": 0, "cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0, "latency_ms": ms,
+                                   "timings": {"total_ms": ms}})
 
 
 # ----------------------------------------------------------- ендпоінти
@@ -171,7 +198,7 @@ async def ask(body: AskRequest, request: Request, client: str = Depends(get_clie
     trace_id, t0 = uuid.uuid4().hex, time.perf_counter()
     await admit(r, client, settings)
     key = store.cache_key(settings["cache"]["prefix"], body.question, fingerprint(agent, request.app.state.corpus))
-    hit = await store.cache_get(r, key)
+    hit = await store.cache_get(r, key) if settings["cache"]["enabled"] else None
     if hit:
         return cached_response(hit, trace_id, t0)
     res = await run_agent(agent, r, client, settings, body.question, key)
@@ -194,7 +221,7 @@ async def ask_stream(body: AskRequest, request: Request, client: str = Depends(g
     trace_id, t0 = uuid.uuid4().hex, time.perf_counter()
     await admit(r, client, settings)       # 429 віддаємо звичайною відповіддю, до відкриття стріму
     key = store.cache_key(settings["cache"]["prefix"], body.question, fingerprint(agent, request.app.state.corpus))
-    hit = await store.cache_get(r, key)
+    hit = await store.cache_get(r, key) if settings["cache"]["enabled"] else None
     if not hit:
         v = await store.budget_check(r, client, settings["budget"])
         if not v.allowed:

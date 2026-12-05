@@ -41,6 +41,7 @@ class ChatResult:
     latency_ms: int
     ttft_ms: int | None = None   # час до першого токена тексту (лише стрім, кейс 4)
     model: str | None = None     # яка модель відповіла (після fallback — запасна)
+    cached_tokens: int = 0       # з tokens_in — узяті з кешу промптів провайдера (дешевші)
 
 
 class LLMError(Exception):

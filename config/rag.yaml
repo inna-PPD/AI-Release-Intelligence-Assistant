@@ -34,6 +34,8 @@ search:
   rrf_k: 60               # Reciprocal Rank Fusion
   top_k: 5                # скільки чанків іде у відповідь
   reranker: BAAI/bge-reranker-v2-m3-int8   # багатомовний cross-encoder (INT8, CPU)
+  rerank_candidates: 10   # кейс 4: reranker — 71% затримки агента (~0.5 с на кандидата на CPU); 20 → 10: rerank −56%,
+                          # recall@5 1.00 без змін, MRR 0.97 → 0.95 (evals/results/case4_bench/rerank_ab.md)
 
 answer:
   prompt: rag_answer/v2       # v1 — baseline; порівняння в reports/REPORT_case2.md

@@ -11,7 +11,9 @@ date_from / date_to — «YYYY-MM-DD». Векторний пошук фільт
 """
 
 import json
+import os
 import re
+import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -120,9 +122,15 @@ class Retriever:
 
     # ---- окремі пошуки: повертають [(індекс чанка, оцінка)] ----
 
-    def vector_search(self, question: str, k: int, filters: dict | None = None) -> list[tuple[int, float]]:
-        res = self.qdrant.query_points(self.collection, query=self.embedder.embed_query(question).tolist(),
-                                       query_filter=qdrant_filter(filters), limit=k)
+    def vector_search(self, question: str, k: int, filters: dict | None = None,
+                      timings: dict | None = None) -> list[tuple[int, float]]:
+        t0 = time.perf_counter()
+        query = self.embedder.embed_query(question).tolist()
+        t1 = time.perf_counter()
+        res = self.qdrant.query_points(self.collection, query=query, query_filter=qdrant_filter(filters), limit=k)
+        if timings is not None:
+            timings["embed_ms"] = round((t1 - t0) * 1000, 1)
+            timings["vector_ms"] = round((time.perf_counter() - t1) * 1000, 1)
         return [(p.id, p.score) for p in res.points]
 
     def bm25_search(self, question: str, k: int, filters: dict | None = None) -> list[tuple[int, float]]:
@@ -133,7 +141,8 @@ class Retriever:
     # ---- основний вхід ----
 
     def search(self, question: str, mode: str = "hybrid_rerank", k: int | None = None,
-               filters: dict | None = None) -> list[Hit]:
+               filters: dict | None = None, timings: dict | None = None) -> list[Hit]:
+        """timings — якщо передано, сюди пишуться етапи (embed, vector, bm25, rerank) у мс: кейс 4, бенчмарк."""
         s = self.cfg["search"]
         k = k or s["top_k"]
         n = max(s["candidates"], k)
@@ -142,7 +151,11 @@ class Retriever:
         if mode == "bm25":
             return [Hit(self.chunks[i], sc, {"bm25": sc}) for i, sc in self.bm25_search(question, k, filters)]
 
-        vec, lex = self.vector_search(question, n, filters), self.bm25_search(question, n, filters)
+        vec = self.vector_search(question, n, filters, timings)
+        t0 = time.perf_counter()
+        lex = self.bm25_search(question, n, filters)
+        if timings is not None:
+            timings["bm25_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         vec_s, lex_s = dict(vec), dict(lex)
         fused = rrf([[i for i, _ in vec], [i for i, _ in lex]], s["rrf_k"])
         hits = [Hit(self.chunks[i], sc, {"vector": vec_s.get(i), "bm25": lex_s.get(i), "rrf": sc}) for i, sc in fused]
@@ -151,13 +164,24 @@ class Retriever:
         if mode != "hybrid_rerank":
             raise ValueError(f"невідомий режим {mode}; доступні: {MODES}")
 
-        candidates = hits[:n]
+        # reranker (cross-encoder на CPU) — найдорожчий етап: ~0.4 с на кандидата (кейс 4, бенчмарк), тому
+        # кандидатів для нього може бути менше, ніж для об'єднання BM25 + вектор
+        candidates = hits[:max(self.rerank_candidates(), k)]
         reranker = _reranker(s["reranker"], self.cfg["embeddings"]["cache_dir"])
+        t0 = time.perf_counter()
         rerank_scores = list(reranker.rerank(question, [h.chunk["embed_text"] for h in candidates]))
+        if timings is not None:
+            timings["rerank_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+            timings["rerank_candidates"] = len(candidates)
         for h, sc in zip(candidates, rerank_scores):
             h.scores["rerank"] = float(sc)
             h.score = float(sc)
         return sorted(candidates, key=lambda h: -h.score)[:k]
+
+    def rerank_candidates(self) -> int:
+        """config/rag.yaml → search.rerank_candidates; RERANK_CANDIDATES — лише для A/B у бенчмарку."""
+        s = self.cfg["search"]
+        return int(os.getenv("RERANK_CANDIDATES") or s.get("rerank_candidates", s["candidates"]))
 
     def close(self):
         self.qdrant.close()

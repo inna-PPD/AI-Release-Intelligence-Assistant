@@ -137,7 +137,7 @@ class Agent:
         L = self.limits
         start = time.perf_counter()
         deadline = start + L.request_timeout_s
-        ctx = replace(self.base_ctx, registry=SourceRegistry())
+        ctx = replace(self.base_ctx, registry=SourceRegistry(), stages=[])
         faults = FaultInjector(self.faults_spec)
         res = AgentResult(question, "", "failed", "", meta={**self.meta, "faults": self.faults_spec or None})
         calls_seen: Counter = Counter()
@@ -181,12 +181,14 @@ class Agent:
                 res.answer = "Модель недоступна, відповісти зараз не можу." + self._progress(res)
                 break
             res.tokens_in += r.tokens_in
+            res.meta["cached_tokens"] = res.meta.get("cached_tokens", 0) + getattr(r, "cached_tokens", 0)
             res.tokens_out += r.tokens_out
-            res.cost_usd = cost_usd(res.tokens_in, res.tokens_out, self.price)
+            res.cost_usd = cost_usd(res.tokens_in, res.tokens_out, self.price, res.meta.get("cached_tokens", 0))
             if getattr(r, "ttft_ms", None) is not None and r.content and "ttft_ms" not in res.meta:
                 # час до першого токена відповіді від старту запиту (кейс 4, бенчмарк)
                 res.meta["ttft_ms"] = int((time.perf_counter() - start) * 1000) - r.latency_ms + r.ttft_ms
             ev("llm", tokens_in=r.tokens_in, tokens_out=r.tokens_out, latency_ms=r.latency_ms, model=getattr(r, "model", None),
+               cached_tokens=getattr(r, "cached_tokens", 0), ttft_ms=getattr(r, "ttft_ms", None),
                tool_calls=[c.name for c in r.tool_calls], content=r.content[:500])
 
             if forced or not r.tool_calls:
@@ -342,8 +344,9 @@ class Agent:
                     ev("guard", action="injection_flagged", name=call.name, sources=flagged)
                 if out.get("notes"):
                     ev("guard", action="editions_noted", name=call.name, notes=len(out["notes"]))
+                stages = ctx.stages.pop() if ctx.stages else None   # етапи пошуку: embed / vector / bm25 / rerank
                 ev("tool", name=call.name, args=call.arguments, ok=True, attempts=attempt + 1, latency_ms=latency,
-                   result=json.dumps(out, ensure_ascii=False)[:800])
+                   **({"stages": stages} if stages else {}), result=json.dumps(out, ensure_ascii=False)[:800])
                 return json.dumps(out, ensure_ascii=False)
             ev("tool", name=call.name, args=call.arguments, error="transient", status=error.status, attempt=attempt + 1)
             if attempt < attempts - 1:

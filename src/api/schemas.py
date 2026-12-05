@@ -36,6 +36,10 @@ class AskResponse(BaseModel):
     cost_usd: float = 0.0
     latency_ms: int = 0
     tools: list[str] = []
+    tokens_in: int = 0
+    tokens_out: int = 0
+    tokens_cached: int = 0           # з tokens_in — з кешу промптів провайдера
+    timings: dict[str, float] = {}   # етапи з trace, мс: llm, tools, search_embed, search_vector, bm25, rerank, ttft…
 
 
 class JobCreated(BaseModel):

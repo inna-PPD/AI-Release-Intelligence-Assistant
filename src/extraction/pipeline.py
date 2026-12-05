@@ -27,10 +27,14 @@ def load_documents(paths: list[Path]) -> list[dict]:
     return docs
 
 
-def cost_usd(tokens_in: int, tokens_out: int, price_per_1m: dict) -> float | None:
+def cost_usd(tokens_in: int, tokens_out: int, price_per_1m: dict, cached_in: int = 0) -> float | None:
+    """cached_in — частина tokens_in з кешу промптів провайдера, ціна cached_input (кейс 4: без цього вартість агента
+    завищувалась майже вдвічі — формулу звірено з usage.cost від OpenRouter)."""
     if price_per_1m.get("input") is None or price_per_1m.get("output") is None:
         return None
-    return (tokens_in * price_per_1m["input"] + tokens_out * price_per_1m["output"]) / 1_000_000
+    cached_in = min(cached_in, tokens_in) if price_per_1m.get("cached_input") is not None else 0
+    return ((tokens_in - cached_in) * price_per_1m["input"] + cached_in * price_per_1m.get("cached_input", 0)
+            + tokens_out * price_per_1m["output"]) / 1_000_000
 
 
 def extract_one(

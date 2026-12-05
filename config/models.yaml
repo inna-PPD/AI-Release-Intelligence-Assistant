@@ -5,8 +5,9 @@ models:
   provider:
     client: openrouter
     id: openai/gpt-4o-mini
-    # USD за 1M токенів, з https://openrouter.ai/api/v1/models станом на 18.10.2026
-    price_per_1m_tokens: { input: 0.15, output: 0.60 }
+    # USD за 1M токенів, з https://openrouter.ai/api/v1/models станом на 18.10.2026 (перевірено ще раз 05.12.2026);
+    # cached_input — вхідні токени з кешу промптів провайдера (префікс ≥ 1024 токенів, автоматично)
+    price_per_1m_tokens: { input: 0.15, output: 0.60, cached_input: 0.075 }
   local:
     client: ollama
     id: qwen2.5:7b-instruct   # при < 16 ГБ RAM: qwen2.5:3b-instruct

@@ -1,0 +1,24 @@
+# Налаштування API для бенчмарку (scripts/benchmark.py → API_CONFIG=config/api_bench.yaml): без кешу,
+# ліміти не заважають послідовним запитам. Решта — як у config/api.yaml.
+
+request:
+  max_question_chars: 2000        # довший запит — 422: агентові не потрібен роман, а вхідні токени коштують грошей
+
+rate_limit:                       # на API-ключ, фіксоване вікно в Redis (INCR + EXPIRE в одній транзакції)
+  requests: 1000
+  window_s: 60
+
+budget:                           # на API-ключ за добу (UTC); перед запитом резервується його максимум
+  usd_per_day: 2.00                # 3 прогони × 24 питання × ≤ $0.01 — з запасом
+  tokens_per_day: 4000000
+  reserve_usd: 0.01               # = limits.max_cost_usd агента: запит не може коштувати більше, тож бюджет не перевищиться
+  reserve_tokens: 40000           # = limits.max_tokens_total
+
+cache:
+  enabled: false                  # бенчмарк міряє агента, а не Redis; кеш-хіт міряється окремо
+  ttl_s: 21600                    # 6 год: корпус змінюється рідко, а версія корпусу й так входить у ключ
+  prefix: "cache:v1:"
+
+jobs:
+  ttl_s: 86400                    # статус і результат зберігаються добу
+  stale_after_s: 300              # «running» довше за 2.5 × request_timeout агента — сервер перезапускався, задачу втрачено

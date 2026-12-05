@@ -148,7 +148,7 @@ RAG з кейсу 2 стає одним з інструментів агента
                  ↑ пам'ять розмови (підсумок старого) + уроки з відгуків користувача
 ```
 
-**Запуск** (MCP-сервер трекера агент запускає сам; звіт — [REPORT.md](REPORT.md); робота з coding-агентом — [REFLECTION.md](REFLECTION.md), його інструкції — [CLAUDE.md](CLAUDE.md)):
+**Запуск** (MCP-сервер трекера агент запускає сам; звіт — [reports/REPORT_case3.md](reports/REPORT_case3.md); робота з coding-агентом — [REFLECTION.md](REFLECTION.md), його інструкції — [CLAUDE.md](CLAUDE.md)):
 
 ```bash
 python main.py chat                  # діалог: пам'ять розмови, /good, /bad <виправлення>, /rule, /memory, /forget
@@ -317,6 +317,15 @@ python -m src.mcp_server.tracker_server          # stdio; команда клі�
 
 Чужу задачу не видно: на запит з іншим ключем приходить `404`, а не `403`, щоб не підказувати, що такий `job_id` існує.
 
+### Вартість і затримка (крок 2)
+
+```bash
+python scripts/benchmark.py --runs 3 --label baseline   # API + 24 питання × 3 прогони → evals/results/case4_bench/<label>/
+python scripts/rerank_ab.py 20 15 10 8 5                # якість пошуку й час rerank залежно від кількості кандидатів
+```
+
+Відповідь API містить `timings`: розклад затримки з trace (модель, інструменти, етапи пошуку, TTFT). Тому бенчмарк показує, *де саме* йде час, а не одне число. Головне, що показали заміри: 71% часу забирав reranker на CPU, а не модель. Після зменшення кандидатів 20 → 10 E2E p50 впав з 8.9 до 4.4 с, і evals кейсів 2–3 з тими самими порогами лишились зеленими. Таблиці «до / після» і вартість 1000 запитів — у [REPORT.md](REPORT.md).
+
 ### Запуск API
 
 ```bash
@@ -387,7 +396,8 @@ src/llm/                спільний інтерфейс LLMClient: OpenRoute
 src/extraction/         промпти й пайплайн: модель → валідація → repair → запис
 src/evaluation/         field accuracy, % валідних, latency p50/p95, вартість
 results/                виходи моделей + metrics.md / metrics.csv
-REPORT.md               кейс 3: метрики агента, розбір провалів, таблиця збоїв
+REPORT.md               кейс 4: бенчмарк, вартість, оптимізація «до / після», перевірки guardrails
+reports/REPORT_case3.md кейс 3: метрики агента, розбір провалів, таблиця збоїв
 reports/REPORT_case2.md кейс 2: метрики retrieval і відповідей, розбір помилок
 reports/REPORT_case1.md кейс 1: звіт-порівняння і вибір моделі для продакшну
 .github/workflows/      кейс 2: тести + RAG evals з порогами на кожен push / PR

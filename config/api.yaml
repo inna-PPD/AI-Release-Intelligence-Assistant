@@ -14,6 +14,7 @@ budget:                           # на API-ключ за добу (UTC); пе�
   reserve_tokens: 40000           # = limits.max_tokens_total
 
 cache:
+  enabled: true
   ttl_s: 21600                    # 6 год: корпус змінюється рідко, а версія корпусу й так входить у ключ
   prefix: "cache:v1:"
 
