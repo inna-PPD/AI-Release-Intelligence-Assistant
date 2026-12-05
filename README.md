@@ -371,6 +371,40 @@ python scripts/rerank_ab.py 20 15 10 8 5                # якість пошу�
 
 **Дані в артефактах.** Повні trace з текстами запитів пишуться в `runtime/` (не в git). Результати evals у репозиторії містять фрагменти корпусу, але корпус складається лише з публічних документів Microsoft і синтетичної Contoso. Внутрішніх даних там немає за правилом проєкту.
 
+### Observability (крок 4)
+
+**Trace.** Кожен запит отримує `trace_id`. Він повертається у відповіді та в заголовку `X-Trace-Id` (для стріму) і пишеться в кожен рядок логу. Повний trace лежить у `runtime/traces.jsonl` (власний JSON-лог, [src/observability/logs.py](src/observability/logs.py)), PII в ньому замасковано:
+
+- етапи: `guard_in` → виклики моделі (`llm`, токени, `cached_tokens`, TTFT, модель) → інструменти (`tool` з `stages`: черга, embed, vector, bm25, rerank) → запобіжники агента (`guard`, `confirm`) → `guard_out`;
+- підсумок: токени, $, затримка, `stop_reason`, дії guardrails.
+
+Langfuse/LangSmith не беремо, бо це ще один сервіс і передача запитів третій стороні. Для курсового проєкту вистачає JSON-рядків зі спільним `trace_id`, які зручно фільтрувати (`Select-String <trace_id> runtime\*.jsonl`).
+
+**Метрики за чотирма сигналами** зберігаються в Redis по хвилинах і спільні для всіх воркерів ([src/observability/metrics.py](src/observability/metrics.py)). Їх повертає `GET /metrics?minutes=15` (потрібен API-ключ):
+
+| Сигнал | Що рахуємо |
+|---|---|
+| **затримка** | e2e p50 / p95 / p99, TTFT p50 / p95 |
+| **трафік** | запитів за хвилину, частка відповідей з кешу, токени, $ |
+| **помилки** | HTTP 5xx і 503, «модель недоступна» (`llm_error`, частка), **429 провайдера**, **блоки guardrails** (вхід / дії на виході), **частка відповідей «не знаю»**, частка `partial`, скільки разів спрацював fallback |
+| **насичення** | запити в обробці зараз (`inflight`), активні фонові задачі, **429 нашого rate limit**, p95 черги до пошуку (lock reranker'а), **використаний добовий бюджет** кожного клієнта |
+
+**Алерти** ([src/observability/alerts.py](src/observability/alerts.py), правила — [config/observability.yaml](config/observability.yaml)). Перевіряються фоновою задачею API кожні 30 с. Сигналять лише тоді, коли потрібна дія:
+
+| Алерт | Умова | Кому і як | Що робити |
+|---|---|---|---|
+| `provider_errors` (**page**) | частка запитів, де модель недоступна (5xx / 429 / timeout провайдера), ≥ 20 % за 5 хв, і запитів ≥ 5 (на 1–2 запитах частка нічого не означає) | авторці проєкту (on-call — одна людина): рядок `event=alert` рівня ERROR у лозі + повідомлення в Teams/Slack через `ALERT_WEBHOOK_URL` з `.env` | перевірити status.openrouter.ai; у `/metrics` подивитися, що це — 429 чи 5xx; переконатися, що відповіді йдуть із запасної моделі (крок 5); при 429 — ліміти й баланс акаунта OpenRouter |
+| `budget_usage` (warn) | клієнт витратив ≥ 80 % добового бюджету | так само | у `traces.jsonl` за клієнтом перевірити, чи це зациклений клієнт (той самий запит) чи справжній трафік. Зациклений — відкликати ключ; справжній — підняти `budget.usd_per_day` |
+
+Повтор того самого алерту — не частіше разу на 15 хв (cooldown через `SET NX EX` у Redis), інакше його перестануть читати. На поодинокий 429 нашого rate limit чи блок guardrail алерту немає: це нормальна робота захисту, вона видна в метриках.
+
+**Спрацювання показано двічі:**
+
+1. Тест `test_alert_fires_once_when_provider_is_down`: провайдер «лежить» → 6 × 503 → алерт у лозі й webhook, і лише один раз.
+2. Живий API з `LLM_FAULTS=503` — `python scripts/alert_demo.py`. Запити, `/metrics` і рядок алерту з логу — у [evals/results/case4_observability/alert_demo.md](evals/results/case4_observability/alert_demo.md).
+
+`LLM_FAULTS=503|429|timeout[xN]` імітує збій провайдера моделі ([src/llm/faults.py](src/llm/faults.py)), так само як `FAULTS` імітує збої інструментів у кейсі 3.
+
 ### Запуск API
 
 ```bash
@@ -456,7 +490,7 @@ config/api.yaml         кейс 4: rate limit, добовий бюджет, к�
 src/api/                кейс 4: FastAPI (ендпоінти, SSE, jobs), Redis (кеш, ліміти, бюджет), схеми
 Dockerfile, compose.yaml кейс 4: API + Redis однією командою
 src/guardrails/          кейс 4: PII (+380, ІПН, картки, IBAN), ін'єкції, перевірка виходу; config/guardrails.yaml
-src/observability/       кейс 4: JSON-логи й trace з trace_id (PII маскується в записувачі)
+src/observability/       кейс 4: JSON-логи й trace з trace_id (PII маскується в записувачі), метрики, алерти; config/observability.yaml
 scripts/                завантаження й перегляд даних
 docs/SPEC.md            специфікація всього проєкту
 ```

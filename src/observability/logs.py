@@ -33,17 +33,19 @@ def set_runtime_dir(path: Path) -> None:
     RUNTIME = Path(path)
     log = logging.getLogger("release_assistant")
     for h in list(log.handlers):
-        h.close()
-        log.removeHandler(h)
+        if getattr(h, "_ours", False):
+            h.close()
+            log.removeHandler(h)
 
 
 def _logger() -> logging.Logger:
     log = logging.getLogger("release_assistant")
-    if not log.handlers:
+    if not any(getattr(h, "_ours", False) for h in log.handlers):   # чужі handlers (pytest caplog) не рахуються
         RUNTIME.mkdir(parents=True, exist_ok=True)
         log.setLevel(logging.INFO)
         log.propagate = False
         for h in (logging.FileHandler(RUNTIME / "api.log", encoding="utf-8"), logging.StreamHandler(sys.stderr)):
+            h._ours = True
             h.setFormatter(logging.Formatter("%(message)s"))
             h.addFilter(MaskingFilter())
             log.addHandler(h)

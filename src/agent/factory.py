@@ -1,5 +1,6 @@
 """Збирання агента з конфігів: config/agent.yaml + config/models.yaml + config/rag.yaml."""
 
+import os
 from dataclasses import fields
 
 import yaml
@@ -76,7 +77,12 @@ def build_agent(confirm: Confirm | None = None, faults: str | None = None, limit
     known = {f.name for f in fields(Limits)}
     lim = Limits(**{k: v for k, v in {**cfg["limits"], **(limits or {})}.items() if k in known})
     prompt = load_prompt(a["system_prompt"])
-    return Agent(llm or make_client(model_cfg, models), tools, ctx, prompt, lim,
+    if llm is None:
+        llm = make_client(model_cfg, models)
+        if os.getenv("LLM_FAULTS"):           # кейс 4: імітація збою провайдера (src/llm/faults.py)
+            from src.llm.faults import FaultyLLM
+            llm = FaultyLLM(llm, os.environ["LLM_FAULTS"])
+    return Agent(llm, tools, ctx, prompt, lim,
                  SamplingParams(**a["sampling"], max_tokens=a["max_tokens"]), model_cfg["price_per_1m_tokens"],
                  confirm=confirm, faults=faults,
                  meta={"model": model_cfg["id"], "prompt": prompt.id, "prompt_sha": prompt.sha, "tools": tools_id,

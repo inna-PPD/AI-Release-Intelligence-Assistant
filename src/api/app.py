@@ -12,6 +12,7 @@
 import asyncio
 import hashlib
 import hmac
+import inspect
 import json
 import os
 import time
@@ -27,6 +28,8 @@ from src.api import store
 from src.api.schemas import AskRequest, AskResponse, ConfirmRequest, JobCreated, JobStatus
 from src.config import ROOT
 from src.guardrails.checks import StreamGuard, check_input, check_output
+from src.observability import metrics
+from src.observability.alerts import alert_loop
 from src.observability.logs import log_event, write_trace
 
 
@@ -102,7 +105,12 @@ async def lifespan(app: FastAPI):
         from src.agent.factory import build_agent
         # через API людина підтверджує дію окремим запитом: агент лише ставить її в чергу («pending»)
         app.state.agent = await asyncio.to_thread(build_agent, api_confirm, os.getenv("FAULTS") or None)
+    alerts = None
+    if app.state.redis is not None and os.getenv("ALERTS", "on") != "off":
+        alerts = asyncio.create_task(alert_loop(app.state.redis, app.state.settings["budget"]))
     yield
+    if alerts is not None:
+        alerts.cancel()
     if app.state.redis is not None:
         await app.state.redis.aclose()
     if app.state.agent is not None:
@@ -111,6 +119,31 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="AI Release Intelligence Assistant", version="4.0", lifespan=lifespan)
+
+
+def _redis_for(request: Request):
+    """Middleware не має Depends — беремо Redis так само, як ендпоінти (з урахуванням dependency_overrides у тестах)."""
+    f = request.app.dependency_overrides.get(get_redis)
+    if f is None:
+        return get_redis(request)
+    return f() if not inspect.signature(f).parameters else f(request)
+
+
+@app.middleware("http")
+async def http_metrics(request: Request, call_next):
+    """Насичення (запити в обробці) і помилки за HTTP-кодами — для всіх ендпоінтів, крім /health і /metrics."""
+    if request.url.path in ("/health", "/metrics", "/docs", "/openapi.json"):
+        return await call_next(request)
+    r = _redis_for(request)
+    await metrics.gauge_add(r, "inflight", 1)
+    code = 500
+    try:
+        response = await call_next(request)
+        code = response.status_code
+        return response
+    finally:
+        await metrics.gauge_add(r, "inflight", -1)
+        await metrics.record_http(r, request.url.path, code)
 
 
 # ------------------------------------------------------------- хелпери
@@ -140,6 +173,9 @@ def stage_timings(res: AgentResult) -> dict[str, float]:
             for k, v in (e.get("stages") or {}).items():
                 if k.endswith("_ms"):
                     add("search_" + k, v)
+    for k in ("guard_in_ms", "guard_out_ms"):       # guardrails — окремий етап trace
+        if res.meta.get(k) is not None:
+            t[k] = res.meta[k]
     if res.meta.get("ttft_ms") is not None:
         t["ttft_ms"] = res.meta["ttft_ms"]
     t["total_ms"] = res.latency_ms
@@ -172,9 +208,12 @@ async def admit(r, client: str, settings: dict, trace_id: str) -> None:
         raise too_many(v)
 
 
-def guard_input(question: str, client: str, trace_id: str):
+async def guard_input(question: str, client: str, trace_id: str, r):
+    t0 = time.perf_counter()
     v = check_input(question)
+    v.ms = round((time.perf_counter() - t0) * 1000, 2)
     if v.blocked:
+        await metrics.record_guardrail_block(r)
         # у лог — лише факт і причина; текст атаки маскується записувачем, але й так не потрібен для дії
         log_event("guardrail_block", trace_id=trace_id, client=client, stage="input", reason=v.reason)
         raise HTTPException(400, {"error": "guardrail_input", "reason": v.reason,
@@ -186,7 +225,9 @@ def guard_input(question: str, client: str, trace_id: str):
 
 
 def apply_output_guard(agent: Agent, res: AgentResult, already: list[str] | None = None) -> None:
+    t0 = time.perf_counter()
     ov = check_output(res.answer, system_prompt(agent))
+    res.meta["guard_out_ms"] = round((time.perf_counter() - t0) * 1000, 2)
     res.answer = ov.text
     res.meta["guardrails"] = sorted(set(res.meta.get("guardrails", []) + ov.actions + (already or [])))
 
@@ -205,7 +246,7 @@ async def queue_confirmations(r, res: AgentResult, client: str, trace_id: str, s
 
 async def run_agent(agent: Agent, r, client: str, settings: dict, question: str, key: str, trace_id: str,
                     events: asyncio.Queue | None = None, pre_actions: list[str] | None = None,
-                    output_guarded: bool = False) -> AgentResult:
+                    output_guarded: bool = False, guard_in_ms: float | None = None) -> AgentResult:
     """Бюджет перевіряється до агента (резерв максимуму), списується фактична вартість після.
     question тут уже замаскований guard_input — модель персональних даних не бачить."""
     v = await store.budget_check(r, client, settings["budget"])
@@ -213,6 +254,7 @@ async def run_agent(agent: Agent, r, client: str, settings: dict, question: str,
         log_event("budget_exceeded", trace_id=trace_id, client=client)
         raise too_many(v)
     res = await agent.arun(question, events=events)
+    res.meta["guard_in_ms"] = guard_in_ms
     if not output_guarded:
         apply_output_guard(agent, res, pre_actions)
     await store.budget_add(r, client, res.cost_usd, res.tokens_in + res.tokens_out)
@@ -221,11 +263,11 @@ async def run_agent(agent: Agent, r, client: str, settings: dict, question: str,
     res.meta["cache"] = why
     if ok and settings["cache"]["enabled"]:
         await store.cache_set(r, key, res.to_dict(), settings["cache"]["ttl_s"])
-    finish(res, trace_id, client)
+    await finish(r, res, trace_id, client)
     return res
 
 
-def finish(res: AgentResult, trace_id: str, client: str, cached: bool = False) -> None:
+async def finish(r, res: AgentResult, trace_id: str, client: str, cached: bool = False) -> None:
     """Підсумок запиту в лог і повний trace у runtime/traces.jsonl (обидва — з масками PII)."""
     summary = {"trace_id": trace_id, "client": client, "status": res.status, "stop_reason": res.stop_reason,
                "cached": cached, "steps": res.steps, "tokens_in": res.tokens_in, "tokens_out": res.tokens_out,
@@ -233,17 +275,23 @@ def finish(res: AgentResult, trace_id: str, client: str, cached: bool = False) -
                "tools": [c["name"] for c in res.tool_calls], "guardrails": res.meta.get("guardrails", []),
                "pending_confirmations": len(res.meta.get("pending", []))}
     log_event("request", **summary)
+    t = summary["timings"]
+    await metrics.record_request(r, status=res.status, stop_reason=res.stop_reason, cached=cached,
+                                 latency_ms=res.latency_ms, tokens=res.tokens_in + res.tokens_out, cost_usd=res.cost_usd,
+                                 answer=res.answer, trace=res.trace if not cached else [],
+                                 guardrails=res.meta.get("guardrails", []), ttft_ms=t.get("ttft_ms"),
+                                 search_queue_ms=t.get("search_queue_ms"))
     if not cached:
         write_trace({**summary, "question": res.question, "answer": res.answer, "trace": res.trace,
                      "meta": {k: v for k, v in res.meta.items() if k != "pending"}})
 
 
-def cached_response(data: dict, trace_id: str, t0: float, client: str) -> AskResponse:
+async def cached_response(r, data: dict, trace_id: str, t0: float, client: str) -> AskResponse:
     """Відповідь з кешу: нуль кроків і вартості, затримка — справжня (Redis), а не тієї першої відповіді."""
     res = AgentResult(**data)
     ms = int((time.perf_counter() - t0) * 1000)
     res.latency_ms, res.steps, res.cost_usd, res.tokens_in, res.tokens_out = ms, 0, 0.0, 0, 0
-    finish(res, trace_id, client, cached=True)
+    await finish(r, res, trace_id, client, cached=True)
     resp = to_response(res, trace_id, cached=True)
     return resp.model_copy(update={"timings": {"total_ms": ms}})
 
@@ -265,13 +313,13 @@ async def ask(body: AskRequest, request: Request, client: str = Depends(get_clie
               agent: Agent = Depends(get_agent), settings: dict = Depends(get_settings)):
     trace_id, t0 = uuid.uuid4().hex, time.perf_counter()
     await admit(r, client, settings, trace_id)
-    g = guard_input(body.question, client, trace_id)
+    g = await guard_input(body.question, client, trace_id, r)
     key = store.cache_key(settings["cache"]["prefix"], g.text, fingerprint(agent, request.app.state.corpus))
     hit = await store.cache_get(r, key) if settings["cache"]["enabled"] else None
     if hit:
-        return cached_response(hit, trace_id, t0, client)
+        return await cached_response(r, hit, trace_id, t0, client)
     res = await run_agent(agent, r, client, settings, g.text, key, trace_id,
-                          pre_actions=["pii_masked_input"] if g.pii else None)
+                          pre_actions=["pii_masked_input"] if g.pii else None, guard_in_ms=g.ms)
     resp = to_response(res, trace_id)
     if res.status == "failed":
         # модель недоступна: чесне «спробуйте пізніше» з кодом 503, а не 500 і не вигадана відповідь
@@ -290,7 +338,7 @@ async def ask_stream(body: AskRequest, request: Request, client: str = Depends(g
     `reset` (показаний текст відкинути: перевірка цитат чи блок витоку промпту), `final` (як /ask)."""
     trace_id, t0 = uuid.uuid4().hex, time.perf_counter()
     await admit(r, client, settings, trace_id)       # 429 і 400 — звичайною відповіддю, до відкриття стріму
-    g = guard_input(body.question, client, trace_id)
+    g = await guard_input(body.question, client, trace_id, r)
     key = store.cache_key(settings["cache"]["prefix"], g.text, fingerprint(agent, request.app.state.corpus))
     hit = await store.cache_get(r, key) if settings["cache"]["enabled"] else None
     if not hit:
@@ -302,14 +350,14 @@ async def ask_stream(body: AskRequest, request: Request, client: str = Depends(g
     async def gen():
         yield sse("meta", {"trace_id": trace_id, "cached": bool(hit)})
         if hit:
-            resp = cached_response(hit, trace_id, t0, client)
+            resp = await cached_response(r, hit, trace_id, t0, client)
             yield sse("token", {"text": resp.answer})
             yield sse("final", resp.model_dump())
             return
         events: asyncio.Queue = asyncio.Queue()
         guard = StreamGuard(prompt_text)
         task = asyncio.create_task(run_agent(agent, r, client, settings, g.text, key, trace_id, events,
-                                             pre_actions=["pii_masked_input"] if g.pii else None))
+                                             pre_actions=["pii_masked_input"] if g.pii else None, guard_in_ms=g.ms))
         try:
             while not (task.done() and events.empty()):
                 try:
@@ -368,6 +416,7 @@ async def confirm_action(cid: str, body: ConfirmRequest, client: str = Depends(g
 async def run_job(job_id: str, question: str, client: str, agent: Agent, r, settings: dict, fp: dict,
                   pre_actions: list[str] | None) -> None:
     ttl = settings["jobs"]["ttl_s"]
+    await metrics.gauge_add(r, "jobs_active", 1)
     job = await store.job_load(r, job_id)
     job.update(status="running", updated_at=time.time())
     await store.job_save(r, job_id, job, ttl)
@@ -382,6 +431,7 @@ async def run_job(job_id: str, question: str, client: str, agent: Agent, r, sett
         job.update(status="failed", error=f"{type(e).__name__}: {e}")
     job["updated_at"] = time.time()
     await store.job_save(r, job_id, job, ttl)
+    await metrics.gauge_add(r, "jobs_active", -1)
 
 
 @app.post("/jobs", status_code=202, response_model=JobCreated)
@@ -390,7 +440,7 @@ async def create_job(body: AskRequest, request: Request, background: BackgroundT
     """Довгий запит (напр. «звіт готовності релізу» з кількома пошуками) — у фоні: 202 одразу, результат — GET /jobs/{id}."""
     job_id = uuid.uuid4().hex
     await admit(r, client, settings, job_id)
-    g = guard_input(body.question, client, job_id)   # у Redis і в модель іде лише замаскований текст
+    g = await guard_input(body.question, client, job_id, r)   # у Redis і в модель іде лише замаскований текст
     now = time.time()
     await store.job_save(r, job_id, {"job_id": job_id, "client": client, "status": "queued", "created_at": now,
                                      "updated_at": now, "result": None, "error": None}, settings["jobs"]["ttl_s"])
@@ -409,3 +459,10 @@ async def get_job(job_id: str, client: str = Depends(get_client), r=Depends(get_
         # BackgroundTasks живуть у процесі API: після перезапуску задача зникла, а статус лишився — кажемо чесно
         job.update(status="lost", error="сервер перезапускався під час виконання; надішліть запит ще раз")
     return JobStatus(**{k: v for k, v in job.items() if k != "client"})
+
+
+@app.get("/metrics")
+async def get_metrics(minutes: int = 15, client: str = Depends(get_client), r=Depends(get_redis),
+                      settings: dict = Depends(get_settings)):
+    """Чотири сигнали за останні N хвилин: latency, traffic, errors, saturation (src/observability/metrics.py)."""
+    return await metrics.summary(r, minutes=max(1, min(minutes, 1440)), budget_cfg=settings["budget"])

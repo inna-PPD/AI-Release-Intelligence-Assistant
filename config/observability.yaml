@@ -1,0 +1,40 @@
+# Observability (кейс 4, крок 4): метрики в Redis по хвилинах, алерти. Код — src/observability/.
+
+metrics:
+  bucket_s: 60                    # метрики агрегуються по хвилинах (спільні для всіх воркерів API)
+  retention_s: 172800             # 2 доби
+  latency_samples: 500            # скільки замірів затримки тримаємо на хвилину (для p50 / p95 / p99)
+
+dont_know_patterns:               # відповідь без знання — сигнал якості корпусу чи пошуку
+  - 'не знайш|не знайден|немає (інформації|даних|відомостей)|не містять|не можу (відповісти|знайти)|не вказан'
+
+alerts:
+  check_every_s: 30
+  rules:
+    - name: provider_errors
+      severity: page              # будить людину: користувачі не отримують відповідей
+      signal: errors
+      window_min: 5
+      min_requests: 5             # на 1–2 запитах частка нічого не означає
+      condition: "частка запитів, де модель недоступна (llm_error: 5xx, 429, timeout провайдера) ≥ 20 % за 5 хв"
+      threshold: 0.20
+      cooldown_min: 15            # той самий алерт не частіше разу на 15 хв — інакше його перестають читати
+      runbook: >-
+        1) status.openrouter.ai і openai status; 2) GET /metrics — provider_429 чи 5xx; 3) якщо збій у провайдера
+        довше 15 хв — fallback на запасну модель уже має вмикатись автоматично (крок 5), перевірити, що відповіді йдуть
+        з fallback_model; 4) якщо 429 — перевірити ліміти й баланс акаунта OpenRouter.
+    - name: budget_usage
+      severity: warn              # не будить, але треба відреагувати сьогодні
+      signal: saturation
+      condition: "клієнт витратив ≥ 80 % добового бюджету ($ або токенів)"
+      threshold: 0.80
+      cooldown_min: 240
+      runbook: >-
+        1) GET /metrics → budget_used_pct за клієнтом; 2) traces.jsonl за client — чи це зациклений клієнт (той самий
+        запит), чи справжній трафік; 3) зациклений — відкликати ключ у API_KEYS; справжній — підняти budget.usd_per_day
+        у config/api.yaml.
+
+notify:
+  # куди йде алерт: лог (завжди, рівень ERROR, event=alert) + webhook, якщо задано ALERT_WEBHOOK_URL у .env
+  # (Teams / Slack incoming webhook авторки — on-call для цього проєкту одна людина)
+  webhook_env: ALERT_WEBHOOK_URL

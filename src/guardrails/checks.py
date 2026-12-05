@@ -38,6 +38,7 @@ class InputVerdict:
     blocked: bool = False
     reason: str = ""
     pii: dict[str, int] = field(default_factory=dict)
+    ms: float = 0.0                 # скільки тривала перевірка — етап guard_in у trace
 
 
 def check_input(question: str) -> InputVerdict:
