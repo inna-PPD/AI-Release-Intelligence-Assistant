@@ -12,12 +12,12 @@
 - той самий виклик з тими самими аргументами — не більше max_same_call разів (захист від зациклення).
 """
 
+import asyncio
+import inspect
 import json
 import re
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import asdict, dataclass, field, replace
 from typing import Callable
 
@@ -49,7 +49,6 @@ def uncited_editions(answer: str, editions: dict[str, str], cited: list[str]) ->
     return out
 LIMIT_NOTE = ("Ліміт запиту вичерпано ({reason}). Нових інструментів викликати не можна. Дай частковий результат: "
               "що вдалося з'ясувати (з джерелами) і що лишилось неперевіреним. Почни з «Частковий результат:».")
-_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tool")
 
 
 @dataclass
@@ -115,7 +114,24 @@ class Agent:
     # ------------------------------------------------------------------ run
     def run(self, question: str, history: list[dict] | None = None, user_text: str | None = None,
             memory: str | None = None) -> AgentResult:
-        """history — попередні повідомлення розмови (короткострокова пам'ять, уже стиснута під бюджет);
+        """Синхронна обгортка для CLI й evals; API (кейс 4) викликає arun() у своєму event loop.
+        Тут модель викликається синхронним клієнтом: asyncio.run() щоразу створює новий event loop, а пул з'єднань
+        асинхронного клієнта прив'язаний до першого loop (на 26-й задачі evals — «Event loop is closed»)."""
+        return asyncio.run(self.arun(question, history, user_text, memory, sync_llm=True))
+
+    async def _chat(self, messages: list[dict], tool_choice: str, events: asyncio.Queue | None, sync_llm: bool = False):
+        """Асинхронний клієнт, якщо він є (OpenRouter: стрім токенів для SSE і TTFT); скриптовані моделі тестів
+        мають лише синхронний chat() — їх запускаємо в потоці, щоб не блокувати event loop."""
+        if hasattr(self.llm, "achat") and not sync_llm:
+            on_token = (lambda text: events.put_nowait({"type": "token", "text": text})) if events else None
+            return await self.llm.achat(messages, self.schemas, self.params, tool_choice=tool_choice, on_token=on_token)
+        return await asyncio.to_thread(self.llm.chat, messages, self.schemas, self.params, tool_choice)
+
+    async def arun(self, question: str, history: list[dict] | None = None, user_text: str | None = None,
+                   memory: str | None = None, events: asyncio.Queue | None = None,
+                   sync_llm: bool = False) -> AgentResult:
+        """events — черга для SSE: кожна подія trace і токени фінальної відповіді в міру появи.
+        history — попередні повідомлення розмови (короткострокова пам'ять, уже стиснута під бюджет);
         user_text — усе, що писав користувач у розмові: за ним перевіряються grounded_args і requires_intent;
         memory — уроки з відгуків користувача (довгострокова пам'ять), окремим системним повідомленням."""
         L = self.limits
@@ -134,7 +150,10 @@ class Agent:
         user_text = f"{user_text or ''}\n{question}"
 
         def ev(kind: str, **data):
-            res.trace.append({"t_ms": int((time.perf_counter() - start) * 1000), "step": res.steps, "type": kind, **data})
+            item = {"t_ms": int((time.perf_counter() - start) * 1000), "step": res.steps, "type": kind, **data}
+            res.trace.append(item)
+            if events is not None:
+                events.put_nowait(item)
 
         if history or memory:
             ev("memory", history_messages=len(history or []), memory_chars=len(memory or ""),
@@ -155,7 +174,7 @@ class Agent:
                 messages.append({"role": "system", "content": LIMIT_NOTE.format(reason=forced)})
             res.steps = step
             try:
-                r = self.llm.chat(messages, self.schemas, self.params, tool_choice="none" if forced else "auto")
+                r = await self._chat(messages, "none" if forced else "auto", events, sync_llm)
             except LLMError as e:
                 ev("llm", error=str(e))
                 res.stop_reason, res.status = "llm_error", "failed"
@@ -164,7 +183,10 @@ class Agent:
             res.tokens_in += r.tokens_in
             res.tokens_out += r.tokens_out
             res.cost_usd = cost_usd(res.tokens_in, res.tokens_out, self.price)
-            ev("llm", tokens_in=r.tokens_in, tokens_out=r.tokens_out, latency_ms=r.latency_ms,
+            if getattr(r, "ttft_ms", None) is not None and r.content and "ttft_ms" not in res.meta:
+                # час до першого токена відповіді від старту запиту (кейс 4, бенчмарк)
+                res.meta["ttft_ms"] = int((time.perf_counter() - start) * 1000) - r.latency_ms + r.ttft_ms
+            ev("llm", tokens_in=r.tokens_in, tokens_out=r.tokens_out, latency_ms=r.latency_ms, model=getattr(r, "model", None),
                tool_calls=[c.name for c in r.tool_calls], content=r.content[:500])
 
             if forced or not r.tool_calls:
@@ -179,6 +201,8 @@ class Agent:
                     # одна спроба виправлення: твердження про редакцію без джерела (як repair цитат у кейсі 2)
                     repaired = True
                     ev("check", action="repair_citations", missing=[sid for sid, _ in missing])
+                    if events is not None:
+                        events.put_nowait({"type": "reset"})  # клієнт SSE відкидає вже показаний текст
                     messages += [{"role": "assistant", "content": r.content},
                                  {"role": "user", "content": "Перевірка цитат: відповідь згадує " + ", ".join(
                                      f"редакцію від {d}, але не цитує її джерело [{sid}]" for sid, d in missing) +
@@ -190,7 +214,7 @@ class Agent:
                 {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
                 for c in r.tool_calls]})
             for call in r.tool_calls:
-                content = self._execute(call, ctx, faults, calls_seen, user_text, deadline, res, ev)
+                content = await self._execute(call, ctx, faults, calls_seen, user_text, deadline, res, ev)
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
 
             hard = self._limit_reason(res, step, deadline, soft=False)
@@ -229,7 +253,7 @@ class Agent:
         return (" Встиг виконати: " + "; ".join(done) + ".") if done else ""
 
     # -------------------------------------------------------------- execute
-    def _execute(self, call, ctx, faults, calls_seen, user_text, deadline, res, ev) -> str:
+    async def _execute(self, call, ctx, faults, calls_seen, user_text, deadline, res, ev) -> str:
         L = self.limits
         log = {"name": call.name, "args": call.arguments, "outcome": "", "attempts": 0}
         res.tool_calls.append(log)
@@ -267,7 +291,10 @@ class Agent:
                 return fail("MISSING_INFO", f"{name}={value!r} користувач не називав; не вгадуй — перепитай користувача")
 
         if spec.side_effect:
-            approved = bool(self.confirm and self.confirm(spec.name, args.model_dump()))
+            decision = self.confirm(spec.name, args.model_dump()) if self.confirm else False
+            if inspect.isawaitable(decision):
+                decision = await decision
+            approved = bool(decision)
             res.confirmations.append({"tool": spec.name, "args": args.model_dump(), "approved": approved})
             ev("confirm", name=spec.name, args=args.model_dump(), approved=approved)
             if not approved:
@@ -279,10 +306,11 @@ class Agent:
             log["attempts"] = attempt + 1
             timeout = min(L.tool_timeout_s, max(0.1, deadline - time.perf_counter()))
             t0 = time.perf_counter()
-            future = _POOL.submit(faults.call, spec.name, lambda: spec.fn(args, ctx), timeout)
             try:
-                out = future.result(timeout=timeout)
-            except FutureTimeout:
+                # інструменти синхронні (fastembed, MCP-клієнт) — у потоці, щоб event loop API не блокувався
+                out = await asyncio.wait_for(
+                    asyncio.to_thread(faults.call, spec.name, lambda: spec.fn(args, ctx), timeout), timeout)
+            except asyncio.TimeoutError:
                 error = TransientToolError("timeout", f"немає відповіді за {timeout:.0f} с")
             except TransientToolError as e:
                 error = e
@@ -322,7 +350,7 @@ class Agent:
                 pause = L.backoff_s * 2 ** attempt
                 if time.perf_counter() + pause >= deadline:
                     break
-                time.sleep(pause)
+                await asyncio.sleep(pause)
 
         if spec.side_effect:
             return fail("SERVICE_UNAVAILABLE", f"{call.name}: {error.status} — результат невідомий (дія могла "

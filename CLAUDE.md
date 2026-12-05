@@ -13,6 +13,8 @@ python -m pytest -q                 # тести без мережі й API — 
 python main.py case2                # кейс 2 однією командою (ingest → retrieval eval → rag eval з порогами)
 python main.py agent-eval --runs 3  # кейс 3: набір задач агента, 3 прогони
 python main.py chat                 # кейс 3: діалог з агентом
+make api                            # кейс 4: API локально (Redis у пам'яті); docker compose up — API + Redis
+python main.py agent-eval --out evals/results/case4_<назва>   # перевірка після змін — не в папку здачі кейсу 3
 ```
 
 Windows, PowerShell 5.1, Python 3.12 у `.venv`. Кирилиця в консолі — через `sys.stdout.reconfigure(encoding="utf-8")` у `main.py`.

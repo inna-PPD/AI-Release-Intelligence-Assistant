@@ -155,6 +155,7 @@ def main() -> int:
     ae = sub.add_parser("agent-eval", help="кейс 3: набір задач агента → evals/results/agent/")
     ae.add_argument("--only", help="id задач через кому, напр. a01,a14")
     ae.add_argument("--runs", type=int, default=1, help="скільки разів прогнати набір (результат моделі плаває)")
+    ae.add_argument("--out", help="папка результатів замість evals/results/agent (напр. evals/results/case4_*)")
     args = parser.parse_args()
 
     if sys.stdout.encoding.lower() != "utf-8":
@@ -182,7 +183,7 @@ def main() -> int:
         return cmd_chat(args)
     if args.command == "agent-eval":
         from src.agent.evals import run_agent_eval
-        return run_agent_eval(only=args.only.split(",") if args.only else None, runs=args.runs)
+        return run_agent_eval(only=args.only.split(",") if args.only else None, runs=args.runs, out=args.out)
     config = load_config()
     return cmd_run(args, config) if args.command == "run" else cmd_eval(args, config)
 

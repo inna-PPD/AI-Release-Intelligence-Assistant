@@ -18,7 +18,13 @@ agent:  ## кейс 3: make agent Q="питання"
 agent-eval:  ## кейс 3: набір задач агента → evals/results/agent/
 	$(PYTHON) main.py agent-eval
 
+api:  ## кейс 4: API локально без Docker (Redis у пам'яті) → http://localhost:8000/docs
+	REDIS_URL=memory:// $(PYTHON) -m uvicorn src.api.app:app --port 8000
+
+up:  ## кейс 4: API + Redis у Docker
+	docker compose up --build
+
 test:
 	$(PYTHON) -m pytest -q
 
-.PHONY: run smoke case2 ask agent agent-eval test
+.PHONY: run smoke case2 ask agent agent-eval api up test

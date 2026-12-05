@@ -22,10 +22,14 @@ dependencies = [
     "rank-bm25>=0.2.2",
     # кейс 3: MCP-сервер трекера і клієнт агента
     "mcp>=2.3",
+    # кейс 4: API-шар
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "redis>=5.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "fakeredis>=2.26"]   # fakeredis — Redis у тестах без мережі й без Docker
 
 [build-system]
 requires = ["setuptools>=68"]

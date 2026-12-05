@@ -1,9 +1,11 @@
 """Провайдерські моделі через OpenRouter (OpenAI-сумісний API) зі structured output."""
 
+import asyncio
 import os
 import time
+from typing import Callable
 
-from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, OpenAI, RateLimitError
 from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel
 
@@ -22,6 +24,9 @@ class OpenRouterClient:
         self.retries = retries
         # власні повтори нижче, тому вбудовані в SDK вимикаємо
         self._client = OpenAI(base_url=BASE_URL, api_key=api_key, timeout=timeout_s, max_retries=0)
+        # асинхронний клієнт для API (кейс 4): створюється разом з об'єктом, а об'єкт — один раз у lifespan,
+        # тож пул з'єднань спільний для всіх запитів
+        self._aclient = AsyncOpenAI(base_url=BASE_URL, api_key=api_key, timeout=timeout_s, max_retries=0)
 
     def generate_structured(
         self, messages: list[dict], schema: type[BaseModel], params: SamplingParams
@@ -83,4 +88,52 @@ class OpenRouterClient:
                                   int((time.perf_counter() - start) * 1000))
             if attempt < self.retries:
                 time.sleep(2 ** attempt)
+        raise LLMError(f"{type(error).__name__}: {error}") from error
+
+    async def achat(self, messages: list[dict], tools: list[dict] | None, params: SamplingParams,
+                    tool_choice: str = "auto", on_token: Callable[[str], None] | None = None) -> ChatResult:
+        """Асинхронний крок агента зі стрімом: текст іде в on_token по шматках (SSE), tool calls збираються
+        з дельт. Повтор — лише поки клієнт ще нічого не отримав, інакше він побачив би текст двічі."""
+        kwargs = {"tools": tools, "tool_choice": tool_choice} if tools else {}
+        for attempt in range(self.retries + 1):
+            start = time.perf_counter()
+            content, calls, usage, ttft, sent = [], {}, None, None, False
+            try:
+                stream = await self._aclient.chat.completions.create(
+                    model=self.name, messages=messages, temperature=params.temperature, top_p=params.top_p,
+                    max_tokens=params.max_tokens, stream=True, stream_options={"include_usage": True}, **kwargs)
+                async for chunk in stream:
+                    if chunk.usage:
+                        usage = chunk.usage
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    if delta.content:
+                        if ttft is None:
+                            ttft = int((time.perf_counter() - start) * 1000)
+                        content.append(delta.content)
+                        if on_token:
+                            on_token(delta.content)
+                            sent = True
+                    for tc in delta.tool_calls or []:
+                        c = calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+                        c["id"] = tc.id or c["id"]
+                        if tc.function:
+                            c["name"] += tc.function.name or ""
+                            c["arguments"] += tc.function.arguments or ""
+            except RETRYABLE as e:
+                error = e
+            except APIStatusError as e:
+                if e.status_code < 500:
+                    raise LLMError(f"{e.status_code}: {e.message}") from e
+                error = e
+            else:
+                return ChatResult("".join(content),
+                                  [ToolCall(c["id"], c["name"], c["arguments"] or "{}") for _, c in sorted(calls.items())],
+                                  usage.prompt_tokens if usage else 0, usage.completion_tokens if usage else 0,
+                                  int((time.perf_counter() - start) * 1000), ttft_ms=ttft, model=self.name)
+            if sent:
+                break
+            if attempt < self.retries:
+                await asyncio.sleep(2 ** attempt)
         raise LLMError(f"{type(error).__name__}: {error}") from error

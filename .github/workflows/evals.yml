@@ -1,8 +1,7 @@
-name: tests and RAG evals
+name: tests, docker and RAG evals
 
 on:
-  push:
-    branches: [main]
+  push:            # тести — на кожен push у будь-яку гілку
   pull_request:
   workflow_dispatch:
 
@@ -18,8 +17,24 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: python -m pytest -q
 
+  # кейс 4: образ збирається, а тести API проходять усередині контейнера поруч зі справжнім Redis з compose
+  docker:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose build api
+      - run: docker compose up -d redis
+      - run: docker compose run --rm --no-deps api python -m pytest -q tests/test_api.py
+      - name: Redis з compose відповідає
+        run: docker compose exec -T redis redis-cli ping
+      - if: always()
+        run: docker compose down -v
+
   rag-evals:
     needs: tests
+    if: github.ref == 'refs/heads/main'   # платні виклики моделі — лише для main, не для кожної гілки
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

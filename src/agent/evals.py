@@ -159,12 +159,13 @@ def report(runs: list[list[dict]], meta: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_agent_eval(only: list[str] | None = None, runs: int = 1) -> int:
+def run_agent_eval(only: list[str] | None = None, runs: int = 1, out: str | None = None) -> int:
+    """out — окрема папка (кейс 4: перевірки після змін не затирають результати здачі кейсу 3)."""
     cfg = load_agent_config()
     tasks = [json.loads(l) for l in (ROOT / cfg["evals"]["tasks"]).read_text(encoding="utf-8").splitlines() if l.strip()]
     if only:
         tasks = [t for t in tasks if t["id"] in only]
-    out_dir = ROOT / cfg["evals"]["results_dir"]
+    out_dir = ROOT / (out or cfg["evals"]["results_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     all_runs = []
     for n in range(1, runs + 1):

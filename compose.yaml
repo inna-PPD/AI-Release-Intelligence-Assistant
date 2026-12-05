@@ -1,0 +1,30 @@
+# Запуск однією командою: docker compose up --build  →  http://localhost:8000/docs
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    env_file: .env                       # OPENROUTER_API_KEY, API_KEYS — лише в .env (не в git)
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - models:/app/.cache/models        # моделі пошуку не завантажуються заново після перезапуску
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      start_period: 300s                 # перший старт завантажує моделі
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]   # лічильники бюджету й статуси задач переживають перезапуск
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+
+volumes:
+  models:
+  redis-data:

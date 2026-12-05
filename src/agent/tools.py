@@ -10,6 +10,7 @@
 """
 
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
@@ -116,9 +117,15 @@ class ToolContext:
 
 
 # --- реалізація ---
+# API (кейс 4) викликає інструменти з кількох потоків одночасно; локальний Qdrant і BM25 не гарантують
+# потокобезпечності, тому пошук серіалізуємо (1–3 с на CPU). Це «насичення», яке видно в метриках затримки.
+_SEARCH_LOCK = threading.Lock()
+
+
 def search_docs(a: SearchDocsArgs, ctx: ToolContext) -> dict:
     filters = {k: v for k, v in (("product", a.product), ("version", a.version)) if v}
-    hits = ctx.retriever.search(a.query, mode="hybrid_rerank", k=ctx.top_k, filters=filters or None)
+    with _SEARCH_LOCK:
+        hits = ctx.retriever.search(a.query, mode="hybrid_rerank", k=ctx.top_k, filters=filters or None)
     results = []
     for h in hits:
         if h.scores.get("rerank", 0) < ctx.min_rerank_score:

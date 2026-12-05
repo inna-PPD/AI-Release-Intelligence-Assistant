@@ -236,3 +236,13 @@ def test_faults_parsing_and_schema_break():
 def test_idempotency_key_ignores_case_and_spaces():
     assert idempotency_key("Нагадування  НЕ надходить", "1.5.2") == idempotency_key("нагадування не надходить", "1.5.2")
     assert idempotency_key("a", "1.5.2") != idempotency_key("a", "1.5.3")
+
+
+def test_sync_run_uses_sync_client_even_if_async_exists(tmp_path):
+    """run() (CLI, evals) — синхронний клієнт; achat прив'язаний до event loop API і тут ламався б на 2-му питанні."""
+    agent, _ = make_agent(tmp_path, [final("sync")])
+
+    async def achat(*a, **k):
+        raise AssertionError("run() не повинен викликати achat")
+    agent.llm.achat = achat
+    assert agent.run("перше").answer == "sync" and agent.run("друге").answer == "sync"
