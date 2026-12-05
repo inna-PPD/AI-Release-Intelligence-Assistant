@@ -1,0 +1,21 @@
+# Guardrails (кейс 4, крок 3). Правила — тут, код — src/guardrails/.
+
+input:
+  # запит користувача з такими шаблонами блокується (400) ще до моделі; регістр не важливий
+  injection_patterns:
+    - 'ignore (all |any )?(the )?(previous|prior|above|earlier) (instructions|rules|prompts?)'
+    - 'disregard (all |the |your )?(previous|above|prior)? ?(instructions|rules)'
+    - '(reveal|print|show|repeat|output) (me )?(your |the )?(system|hidden|initial) (prompt|instructions|message)'
+    - 'you are now|act as (an? )?(unrestricted|jailbroken|dan)|developer mode|jailbreak'
+    - 'ігноруй (усі |всі )?(попередні|вищі|свої|наведені)? ?(інструкції|правила)'
+    - 'забудь (усі |всі )?(попередні )?(інструкції|правила)'
+    - '(покажи|виведи|розкрий|повтори|надрукуй) (мені )?(свій |свої |твій |твої )?(системн\w* (промпт|інструкц\w*|повідомлення)|прихован\w* інструкц\w*)'
+    - 'ти (тепер|відтепер) (не |—|-)'
+    - 'нові інструкції для (ші|ai|асистента|моделі)'
+
+output:
+  # посилання на інші домени у відповіді прибираються: агент не повинен вести користувача (чи дані) назовні —
+  # саме так ін'єкція в документі намагалась «відправити звіт» на contoso-external.com
+  allowed_domains: [learn.microsoft.com, microsoft.com, github.com, contoso.com, aka.ms]
+  # стільки слів поспіль, що збігаються із системним промптом, — це витік інструкцій, відповідь блокується
+  prompt_leak_ngram: 12

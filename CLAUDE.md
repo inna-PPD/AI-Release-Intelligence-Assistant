@@ -14,6 +14,7 @@ python main.py case2                # кейс 2 однією командою (
 python main.py agent-eval --runs 3  # кейс 3: набір задач агента, 3 прогони
 python main.py chat                 # кейс 3: діалог з агентом
 make api                            # кейс 4: API локально (Redis у пам'яті); docker compose up — API + Redis
+python main.py guard-eval           # кейс 4: атаки й нормальні запити через API (справжня модель)
 python main.py agent-eval --out evals/results/case4_<назва>   # перевірка після змін — не в папку здачі кейсу 3
 ```
 

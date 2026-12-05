@@ -296,6 +296,13 @@ class Agent:
             decision = self.confirm(spec.name, args.model_dump()) if self.confirm else False
             if inspect.isawaitable(decision):
                 decision = await decision
+            if decision == "pending":
+                # API (кейс 4): людина підтвердить окремим запитом POST /confirmations/{id}; дію виконає код, не модель
+                res.confirmations.append({"tool": spec.name, "args": args.model_dump(), "approved": None})
+                ev("confirm", name=spec.name, args=args.model_dump(), approved=None, pending=True)
+                return fail("PENDING_CONFIRMATION", "дію передано людині на підтвердження і поки НЕ виконано. Скажи "
+                                                    "користувачу, що тікет буде створено після його підтвердження; "
+                                                    "не кажи, що тікет створено, і не вигадуй номер")
             approved = bool(decision)
             res.confirmations.append({"tool": spec.name, "args": args.model_dump(), "approved": approved})
             ev("confirm", name=spec.name, args=args.model_dump(), approved=approved)

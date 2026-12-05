@@ -121,3 +121,18 @@ async def job_save(r: Redis, job_id: str, data: dict, ttl_s: int) -> None:
 async def job_load(r: Redis, job_id: str) -> dict | None:
     raw = await r.get(f"job:{job_id}")
     return json.loads(raw) if raw else None
+
+
+# --------------------------------------------------------- підтвердження
+async def confirmation_save(r: Redis, cid: str, data: dict, ttl_s: int) -> None:
+    await r.set(f"confirm:{cid}", json.dumps(data, ensure_ascii=False), ex=ttl_s)
+
+
+async def confirmation_pop(r: Redis, cid: str, client: str) -> dict | None:
+    """Спершу перевіряємо власника (GET), і лише його запит забирає підтвердження (GETDEL — атомарно: два
+    паралельні «так» не виконають дію двічі). Інакше чужий клієнт, вгадавши id, міг би видалити чуже підтвердження."""
+    raw = await r.get(f"confirm:{cid}")
+    if not raw or json.loads(raw)["client"] != client:
+        return None
+    raw = await r.getdel(f"confirm:{cid}")
+    return json.loads(raw) if raw else None

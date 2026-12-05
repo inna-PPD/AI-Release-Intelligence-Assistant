@@ -21,10 +21,12 @@ OTHER = {"X-API-Key": "other-key"}
 def env(tmp_path, monkeypatch):
     """Повертає функцію: setup(script, **settings_overrides) → (client, agent, redis)."""
     monkeypatch.setenv("API_KEYS", "tester:test-key,other:other-key")
+    from src.observability.logs import set_runtime_dir
+    set_runtime_dir(tmp_path / "runtime")
     opened = []
 
-    def setup(script, rate=None, budget=None, agent=None):
-        agent = agent or make_agent(tmp_path, script)[0]
+    def setup(script, rate=None, budget=None, agent=None, **agent_kw):
+        agent = agent or make_agent(tmp_path, script, **agent_kw)[0]
         redis = fakeredis.FakeAsyncRedis(decode_responses=True)
         settings = load_api_config()
         if rate:

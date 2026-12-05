@@ -156,6 +156,7 @@ def main() -> int:
     ae.add_argument("--only", help="id задач через кому, напр. a01,a14")
     ae.add_argument("--runs", type=int, default=1, help="скільки разів прогнати набір (результат моделі плаває)")
     ae.add_argument("--out", help="папка результатів замість evals/results/agent (напр. evals/results/case4_*)")
+    sub.add_parser("guard-eval", help="кейс 4: атаки й нормальні запити через API → evals/results/case4_guardrails/")
     args = parser.parse_args()
 
     if sys.stdout.encoding.lower() != "utf-8":
@@ -181,6 +182,9 @@ def main() -> int:
         return cmd_agent(args)
     if args.command == "chat":
         return cmd_chat(args)
+    if args.command == "guard-eval":
+        from src.guardrails.evals import run_guard_eval
+        return run_guard_eval()
     if args.command == "agent-eval":
         from src.agent.evals import run_agent_eval
         return run_agent_eval(only=args.only.split(",") if args.only else None, runs=args.runs, out=args.out)

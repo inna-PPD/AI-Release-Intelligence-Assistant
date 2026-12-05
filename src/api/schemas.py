@@ -40,6 +40,13 @@ class AskResponse(BaseModel):
     tokens_out: int = 0
     tokens_cached: int = 0           # з tokens_in — з кешу промптів провайдера
     timings: dict[str, float] = {}   # етапи з trace, мс: llm, tools, search_embed, search_vector, bm25, rerank, ttft…
+    guardrails: list[str] = []       # що змінили guardrails: pii_masked_input, pii_masked, link_removed, prompt_leak_blocked
+    confirmations: list[dict] = []   # дії, що чекають підтвердження людини: id, tool, args, confirm_url
+
+
+class ConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approve: bool
 
 
 class JobCreated(BaseModel):
