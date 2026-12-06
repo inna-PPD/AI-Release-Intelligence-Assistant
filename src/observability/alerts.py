@@ -19,10 +19,13 @@ from src.observability.metrics import config, summary
 def evaluate(rule: dict, s: dict) -> tuple[bool, dict]:
     """→ (спрацював?, факти для повідомлення). Чиста функція — її й тестуємо."""
     if rule["name"] == "provider_errors":
+        # рахуємо збої ОСНОВНОЇ моделі: з fallback користувачі можуть нічого не помітити, але запасна модель
+        # слабша й в іншого провайдера — людина має знати, що працюємо в аварійному режимі
         req = s["traffic"]["requests"]
-        rate = s["errors"]["llm_error_rate"]
+        rate = s["errors"].get("primary_failure_rate", s["errors"]["llm_error_rate"])
         fired = req >= rule["min_requests"] and rate >= rule["threshold"]
-        return fired, {"requests": req, "llm_error_rate": rate, "provider_429": s["errors"]["provider_429"]}
+        return fired, {"requests": req, "primary_failure_rate": rate, "llm_error_rate": s["errors"]["llm_error_rate"],
+                       "fallback_used": s["errors"].get("fallback_used", 0), "provider_429": s["errors"]["provider_429"]}
     if rule["name"] == "budget_usage":
         over = {c: p for c, p in s["saturation"]["budget_used_pct"].items() if p >= rule["threshold"]}
         return bool(over), {"clients": over}

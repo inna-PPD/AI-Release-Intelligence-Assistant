@@ -144,7 +144,10 @@ async def summary(r: Redis, minutes: int = 15, now: float | None = None, budget_
                    "guardrail_input_blocks": int(c.get("guardrail_input_block", 0)),
                    "guardrail_output_actions": int(c.get("guardrail_output", 0)),
                    "dont_know_rate": share("dont_know"), "partial_rate": share("status_partial"),
-                   "fallback_used": int(c.get("fallback_used", 0))},
+                   "fallback_used": int(c.get("fallback_used", 0)),
+                   # основна модель не відповіла: або відповіла запасна, або ніхто (llm_error)
+                   "primary_failure_rate": round((c.get("llm_error", 0) + c.get("fallback_used", 0)) / req, 3)
+                   if req else 0.0},
         "saturation": {"inflight": gauges["inflight"], "jobs_active": gauges["jobs_active"],
                        "rate_limited_429": int(c.get("http_429", 0)),
                        "search_queue_p95_ms": _pct(samples["search_queue_ms"], .95),

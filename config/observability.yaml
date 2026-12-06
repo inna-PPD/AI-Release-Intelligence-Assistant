@@ -16,13 +16,14 @@ alerts:
       signal: errors
       window_min: 5
       min_requests: 5             # на 1–2 запитах частка нічого не означає
-      condition: "частка запитів, де модель недоступна (llm_error: 5xx, 429, timeout провайдера) ≥ 20 % за 5 хв"
+      condition: "частка запитів, де основна модель не відповіла (5xx, 429, timeout провайдера; відповіла запасна або ніхто) ≥ 20 % за 5 хв"
       threshold: 0.20
       cooldown_min: 15            # той самий алерт не частіше разу на 15 хв — інакше його перестають читати
       runbook: >-
-        1) status.openrouter.ai і openai status; 2) GET /metrics — provider_429 чи 5xx; 3) якщо збій у провайдера
-        довше 15 хв — fallback на запасну модель уже має вмикатись автоматично (крок 5), перевірити, що відповіді йдуть
-        з fallback_model; 4) якщо 429 — перевірити ліміти й баланс акаунта OpenRouter.
+        1) status.openrouter.ai і status.openai.com; 2) GET /metrics: fallback_used > 0 і llm_error = 0 — сервіс
+        працює на запасній моделі (claude-haiku), користувачі отримують відповіді, стежити; llm_error > 0 — лягла й запасна,
+        користувачі бачать 503 «спробуйте пізніше»: змінити fallback_model у config/agent.yaml на модель третього
+        провайдера й перезапустити; 3) provider_429 > 0 — ліміти й баланс акаунта OpenRouter.
     - name: budget_usage
       severity: warn              # не будить, але треба відреагувати сьогодні
       signal: saturation

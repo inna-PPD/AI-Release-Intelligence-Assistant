@@ -280,6 +280,103 @@ python -m src.mcp_server.tracker_server          # stdio; команда клі�
                         (усе в Redis)              └─(miss)→ агент (async) → відповідь / SSE / job
 ```
 
+### Архітектура (крок 5)
+
+```mermaid
+flowchart LR
+    C([Клієнт<br/>curl / UI / інша система])
+
+    subgraph GW["Gateway — src/api"]
+        A[FastAPI<br/>/ask · /ask/stream SSE · /jobs<br/>/confirmations · /metrics]
+        K{X-API-Key}
+        RL[Rate limit<br/>INCR+EXPIRE]
+        BU[Добовий бюджет<br/>$ і токени]
+        CA[(Кеш відповідей)]
+        GI[Guardrail входу<br/>ін'єкції → 400 · PII → маски]
+        GO[Guardrail виходу<br/>PII · чужі посилання · витік промпту]
+    end
+
+    subgraph RE["Reasoning — src/agent"]
+        AG[Цикл агента async<br/>ліміти кроків / токенів / $ / часу<br/>валідація аргументів і відповідей]
+        HC{{Дія з побічним ефектом?<br/>→ pending, людина підтверджує}}
+    end
+
+    subgraph FO["Failover — src/llm"]
+        FB{FallbackLLM<br/>circuit breaker 60 с}
+        M1[gpt-4o-mini<br/>OpenAI · основна]
+        M2[claude-haiku-5.5<br/>Anthropic · запасна]
+        DG[[Обидві лежать →<br/>503 «спробуйте пізніше»]]
+    end
+
+    subgraph RT["Retrieval — src/rag"]
+        S[search_docs]
+        H[BM25 + вектор Qdrant<br/>→ RRF]
+        RR[Reranker CPU<br/>10 кандидатів]
+    end
+
+    subgraph TL["Tools — MCP"]
+        MCP[MCP-сервер трекера<br/>read-only · своя команда]
+        TK[create_ticket<br/>ідемпотентний]
+    end
+
+    subgraph ME["Memory"]
+        R[(Redis<br/>кеш · ліміти · бюджет · jobs<br/>підтвердження · метрики)]
+        FBK[(Уроки з відгуків<br/>runtime/feedback.json)]
+    end
+
+    subgraph OB["Observability — src/observability"]
+        TR[JSON-логи + traces.jsonl<br/>trace_id, PII замасковано]
+        MT[Метрики: 4 сигнали]
+        AL[Алерти → лог ERROR + webhook]
+    end
+
+    C --> A --> K --> RL --> GI --> CA
+    CA -- hit --> A
+    CA -- miss --> BU --> AG
+    AG <--> FB
+    FB --> M1
+    FB -. 5xx / 429 / timeout .-> M2
+    FB -. обидві недоступні .-> DG
+    AG --> S --> H --> RR
+    AG --> MCP
+    AG --> HC --> TK
+    AG --> GO --> A
+    RL & BU & CA --- R
+    AG -.-> TR
+    A -.-> MT --> AL
+    MT --- R
+    FBK -.-> AG
+```
+
+| Шар | Що робить | Де |
+|---|---|---|
+| **Gateway** | автентифікація ключем, rate limit, бюджет, кеш, guardrails входу й виходу, SSE, фонові задачі, підтвердження дій | [src/api/](src/api/), [src/guardrails/](src/guardrails/) |
+| **Reasoning** | цикл агента з лімітами (кейс 3), що працює асинхронно; дія з побічним ефектом лише через людину | [src/agent/loop.py](src/agent/loop.py) |
+| **Retrieval** | hybrid search + reranker (кейс 2), з розкладом затримки за етапами | [src/rag/search.py](src/rag/search.py) |
+| **Memory** | Redis: кеш, лічильники, статуси задач, підтвердження, метрики. Розмова й уроки з відгуків — у `chat` (кейс 3) | [src/api/store.py](src/api/store.py), [src/agent/memory.py](src/agent/memory.py) |
+| **Failover** | основна модель → запасна в іншого провайдера → чесне 503 | [src/llm/fallback.py](src/llm/fallback.py) |
+| **Observability** | trace, метрики, алерти | [src/observability/](src/observability/) |
+
+### Fallback, коли провайдер лежить (крок 5)
+
+[`FallbackLLM`](src/llm/fallback.py) обгортає основну модель:
+
+1. **Основна** (`openai/gpt-4o-mini`) отримує 1 повтор (`failover.primary_retries` у [config/agent.yaml](config/agent.yaml)). Раніше було 4 повтори, тобто до 15 с очікування людини перед fallback.
+2. Якщо вона не відповіла (5xx, 429, timeout), той самий крок агента виконує **запасна** модель **іншого провайдера**: `anthropic/claude-haiku-5.5` (спершу пробували `google/gemini-2.5-flash-lite` — після результату інструмента Google повертав порожню відповідь 502, 14/29 задач). Падіння OpenAI не повинно класти сервіс, а друга модель того самого провайдера ляже разом з першою.
+3. **Circuit breaker:** після збою наступні 60 с запити йдуть одразу на запасну модель, без марного очікування основної. Потім основна пробується знову.
+4. **Обидві недоступні** → агент повертає «Модель недоступна, відповісти зараз не можу», а API — `503` з `Retry-After: 30`. Це не `500` і не вигадана відповідь.
+
+У trace кожен виклик моделі позначено `model`, `fallback`, `fallback_reason`. Вартість рахується за ціною моделі, яка відповіла. Відповіді запасної моделі **не кешуються**: вона тимчасова, і основна повернеться. Метрика `fallback_used` і частка збоїв основної моделі видні в `/metrics`. Алерт `provider_errors` спрацьовує і тоді, коли через fallback користувачі нічого не помітили: людина має знати, що сервіс працює в аварійному режимі.
+
+Перевірка — прапорець `LLM_FAULTS=503|429|timeout[xN]` (як `FAULTS` у кейсі 3):
+
+```bash
+LLM_FAULTS=503 python main.py agent-eval --out evals/results/case4_fallback   # увесь набір задач на запасній моделі
+python scripts/alert_demo.py              # живий API з LLM_FAULTS=503 без запасної: 503 + алерт
+python scripts/alert_demo.py --fallback   # те саме із запасною: 200 від claude-haiku, алерт однаково спрацьовує
+python -m pytest tests/test_failover.py
+```
+
 ### API (крок 1)
 
 | Ендпоінт | Що робить |

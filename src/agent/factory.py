@@ -62,6 +62,31 @@ def build_session(agent: Agent, feedback_path=None, candidates_path="default", m
     return ChatSession(agent, conv, store)
 
 
+def build_llm(cfg: dict, models: dict, model_cfg: dict):
+    """Основна модель (+ LLM_FAULTS для перевірок) → FallbackLLM із запасною моделлю, якщо вона задана."""
+    fo = cfg.get("failover") or {}
+    fb_key = fo.get("fallback_model")
+    if os.getenv("FALLBACK", "on").lower() == "off":   # для демо «що бачить користувач без запасної моделі»
+        fb_key = None
+    retries = fo.get("primary_retries") if fb_key else None
+    primary = make_client(model_cfg, models)
+    if retries is not None and hasattr(primary, "retries"):
+        primary.retries = retries          # з запасною моделлю довго повторювати основну немає сенсу
+    if os.getenv("LLM_FAULTS"):           # кейс 4: імітація збою провайдера — лише основної моделі (src/llm/faults.py)
+        from src.llm.faults import FaultyLLM
+        primary = FaultyLLM(primary, os.environ["LLM_FAULTS"])
+    if not fb_key:
+        return primary
+    from src.llm.fallback import FallbackLLM
+    fb_cfg = models["models"][fb_key]
+    secondary = make_client(fb_cfg, models)
+    if retries is not None and hasattr(secondary, "retries"):
+        secondary.retries = retries        # 4 повтори запасної — ще до 15 с; якщо лежить і вона — швидше чесне 503
+    return FallbackLLM(primary, secondary, breaker_s=fo.get("breaker_s", 60),
+                       prices={model_cfg["id"]: model_cfg["price_per_1m_tokens"],
+                               fb_cfg["id"]: fb_cfg["price_per_1m_tokens"]})
+
+
 def build_agent(confirm: Confirm | None = None, faults: str | None = None, limits: dict | None = None,
                 tracker: TrackerService | None = None, llm=None) -> Agent:
     cfg = load_agent_config()
@@ -78,10 +103,7 @@ def build_agent(confirm: Confirm | None = None, faults: str | None = None, limit
     lim = Limits(**{k: v for k, v in {**cfg["limits"], **(limits or {})}.items() if k in known})
     prompt = load_prompt(a["system_prompt"])
     if llm is None:
-        llm = make_client(model_cfg, models)
-        if os.getenv("LLM_FAULTS"):           # кейс 4: імітація збою провайдера (src/llm/faults.py)
-            from src.llm.faults import FaultyLLM
-            llm = FaultyLLM(llm, os.environ["LLM_FAULTS"])
+        llm = build_llm(cfg, models, model_cfg)
     return Agent(llm, tools, ctx, prompt, lim,
                  SamplingParams(**a["sampling"], max_tokens=a["max_tokens"]), model_cfg["price_per_1m_tokens"],
                  confirm=confirm, faults=faults,

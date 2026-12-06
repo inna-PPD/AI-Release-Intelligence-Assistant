@@ -8,6 +8,14 @@ models:
     # USD за 1M токенів, з https://openrouter.ai/api/v1/models станом на 18.10.2026 (перевірено ще раз 05.12.2026);
     # cached_input — вхідні токени з кешу промптів провайдера (префікс ≥ 1024 токенів, автоматично)
     price_per_1m_tokens: { input: 0.15, output: 0.60, cached_input: 0.075 }
+  fallback:
+    # кейс 4, крок 5: запасна модель для агента — ІНШИЙ провайдер (Anthropic), щоб збій OpenAI не зупиняв сервіс.
+    # Спершу була google/gemini-2.5-flash-lite: на нашому контексті після результату інструмента Google повертав
+    # порожню відповідь (502), набір задач на fallback — 14/29 (evals/results/case4_fallback_gemini/).
+    # Ціни openrouter.ai/api/v1/models станом на 05.12.2026
+    client: openrouter
+    id: anthropic/claude-haiku-5.5
+    price_per_1m_tokens: { input: 0.10, output: 0.50, cached_input: 0.01 }
   local:
     client: ollama
     id: qwen2.5:7b-instruct   # при < 16 ГБ RAM: qwen2.5:3b-instruct

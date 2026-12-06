@@ -8,6 +8,7 @@ python main.py agent-eval [--only a01,a14] [--runs 3] → evals/results/agent/
 """
 
 import json
+import os
 import re
 import statistics
 import tempfile
@@ -122,11 +123,23 @@ def summarize(rows: list[dict]) -> dict:
     }
 
 
+def _fallback_note(runs: list[list[dict]]) -> list[str]:
+    """Кейс 4: якщо відповідала запасна модель (основна лежить), заголовок «Модель …» уже не правда — кажемо явно."""
+    used = [r for run in runs for r in run if (r["result"].get("meta") or {}).get("fallback_model")]
+    if not used:
+        return []
+    models = sorted({r["result"]["meta"]["fallback_model"] for r in used})
+    total = sum(len(run) for run in runs)
+    return [f"**Відповідала запасна модель** `{', '.join(models)}` у {len(used)} з {total} задач "
+            f"(основна недоступна{', LLM_FAULTS=' + os.environ['LLM_FAULTS'] if os.getenv('LLM_FAULTS') else ''}).", ""]
+
+
 def report(runs: list[list[dict]], meta: dict) -> str:
     sums = [summarize(r) for r in runs]
     lines = ["# Evals агента (кейс 3)", "",
              f"Модель `{meta['model']}` · промпт `{meta['prompt']}` (sha {meta['prompt_sha']}) · інструменти `{meta['tools']}`"
              f" · трекер: `{meta.get('tracker_backend', 'local')}` · задач: {sums[0]['tasks']} · прогонів: {len(runs)} · {datetime.now():%Y-%m-%d %H:%M}", "",
+             *_fallback_note(runs),
              "| Метрика | " + " | ".join(f"прогін {i + 1}" for i in range(len(runs))) + " |",
              "|---|" + "---|" * len(runs)]
     rowdefs = [("пройдено задач", lambda s: f"{s['pass_rate']:.0%}"),

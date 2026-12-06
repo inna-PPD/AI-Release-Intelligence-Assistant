@@ -183,12 +183,17 @@ class Agent:
             res.tokens_in += r.tokens_in
             res.meta["cached_tokens"] = res.meta.get("cached_tokens", 0) + getattr(r, "cached_tokens", 0)
             res.tokens_out += r.tokens_out
-            res.cost_usd = cost_usd(res.tokens_in, res.tokens_out, self.price, res.meta.get("cached_tokens", 0))
+            # вартість — за кожен виклик за ціною моделі, що відповіла (після fallback це запасна модель)
+            price = self.llm.price_for(r.model, self.price) if hasattr(self.llm, "price_for") else self.price
+            res.cost_usd += cost_usd(r.tokens_in, r.tokens_out, price, getattr(r, "cached_tokens", 0)) or 0.0
+            if getattr(r, "fallback", False):
+                res.meta["fallback_model"] = r.model
             if getattr(r, "ttft_ms", None) is not None and r.content and "ttft_ms" not in res.meta:
                 # час до першого токена відповіді від старту запиту (кейс 4, бенчмарк)
                 res.meta["ttft_ms"] = int((time.perf_counter() - start) * 1000) - r.latency_ms + r.ttft_ms
             ev("llm", tokens_in=r.tokens_in, tokens_out=r.tokens_out, latency_ms=r.latency_ms, model=getattr(r, "model", None),
                cached_tokens=getattr(r, "cached_tokens", 0), ttft_ms=getattr(r, "ttft_ms", None),
+               fallback=getattr(r, "fallback", False), fallback_reason=getattr(r, "fallback_reason", None),
                tool_calls=[c.name for c in r.tool_calls], content=r.content[:500])
 
             if forced or not r.tool_calls:

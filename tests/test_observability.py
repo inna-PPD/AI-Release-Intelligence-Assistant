@@ -86,7 +86,7 @@ def test_alert_fires_once_when_provider_is_down(env, tmp_path):
         return a, b
     first, second = asyncio.run(go())
     assert [a["alert"] for a in first] == ["provider_errors"] and second == []
-    assert sent[0]["facts"]["llm_error_rate"] == 1.0 and "status.openrouter.ai" in sent[0]["runbook"]
+    assert sent[0]["facts"]["primary_failure_rate"] == 1.0 and "status.openrouter.ai" in sent[0]["runbook"]
     log = (tmp_path / "runtime" / "api.log").read_text(encoding="utf-8")
     assert '"event": "alert"' in log and "provider_errors" in log
 

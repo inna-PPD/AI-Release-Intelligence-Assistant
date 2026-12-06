@@ -37,6 +37,8 @@ def cacheable(res: AgentResult) -> tuple[bool, str]:
         return False, "not_answered"           # помилки, часткові відповіді, «модель недоступна»
     if res.meta.get("faults"):
         return False, "faults"                 # відповідь під імітацією збою — не справжня
+    if res.meta.get("fallback_model"):
+        return False, "fallback"               # відповідь запасної моделі — тимчасова; основна повернеться
     if res.side_effects or res.confirmations:
         return False, "side_effect"            # повтор з кешу виглядав би як нова дія
     used = {c["name"] for c in res.tool_calls}
