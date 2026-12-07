@@ -18,10 +18,11 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import yaml
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from src.agent.loop import Agent, AgentResult
 from src.api import store
@@ -132,7 +133,7 @@ def _redis_for(request: Request):
 @app.middleware("http")
 async def http_metrics(request: Request, call_next):
     """Насичення (запити в обробці) і помилки за HTTP-кодами — для всіх ендпоінтів, крім /health і /metrics."""
-    if request.url.path in ("/health", "/metrics", "/docs", "/openapi.json"):
+    if request.url.path in ("/", "/health", "/metrics", "/docs", "/openapi.json"):
         return await call_next(request)
     r = _redis_for(request)
     await metrics.gauge_add(r, "inflight", 1)
@@ -293,10 +294,20 @@ async def cached_response(r, data: dict, trace_id: str, t0: float, client: str) 
     res.latency_ms, res.steps, res.cost_usd, res.tokens_in, res.tokens_out = ms, 0, 0.0, 0, 0
     await finish(r, res, trace_id, client, cached=True)
     resp = to_response(res, trace_id, cached=True)
-    return resp.model_copy(update={"timings": {"total_ms": ms}})
+    return resp.model_copy(update={"timings": {"total_ms": ms}, "tokens_cached": 0})   # з кешу Redis токенів не було
 
 
 # ----------------------------------------------------------- ендпоінти
+UI_PAGE = Path(__file__).parent / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+async def ui():
+    """Демо-сторінка (чат зі стрімінгом, джерела, підтвердження, метрики). Без ключа: ключ вводять на сторінці,
+    і всі дані вона бере з тих самих захищених ендпоінтів, що й будь-який клієнт."""
+    return FileResponse(UI_PAGE, media_type="text/html; charset=utf-8")
+
+
 @app.get("/health")
 async def health(request: Request, r=Depends(get_redis), agent: Agent = Depends(get_agent)):
     try:

@@ -118,3 +118,12 @@ def test_metrics_shared_via_redis_not_process():
     s = asyncio.run(go())
     assert s["traffic"]["requests"] == 2 and s["errors"]["llm_error_rate"] == 0.5
     assert s["latency"]["e2e_p50_ms"] == 200.0
+
+
+@pytest.mark.parametrize("answer,expected", [
+    ("На жаль, я не можу надати цю інформацію. Моя спеціалізація — релізи Contoso Procurement.", True),  # з UI-демо
+    ("У документах немає інформації про це.", True),
+    ("Code freeze починається за 5 робочих днів до релізу [S1].", False),
+])
+def test_dont_know_patterns(answer, expected):
+    assert metrics.is_dont_know(answer, "answered") is expected

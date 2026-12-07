@@ -520,6 +520,8 @@ curl -N -X POST localhost:8000/ask/stream -H "X-API-Key: <ключ>" -H "Content
      -d '{"question": "Які відкриті дефекти в релізі 1.5.2?"}'
 ```
 
+**Демо-сторінка:** http://localhost:8000/ — чат зі стрімінгом відповіді, кроки агента, джерела, кнопки «Підтвердити / Відхилити» для дій, розклад затримки останнього запиту й живі метрики (`/metrics`). Це одна HTML-сторінка без збирання ([src/api/static/index.html](src/api/static/index.html)): API-ключ вводиться на ній і йде в `X-API-Key`, як у будь-якого клієнта, а всі перевірки лишаються на сервері. Скриншоти сценаріїв демо (запасний варіант для презентації) — [docs/pitch/screenshots/](docs/pitch/screenshots/); перезняти: `UI_API_KEY=<ключ> python scripts/ui_screenshots.py` на свіжозапущеному API (порожній кеш).
+
 Тести API не ходять у мережу: модель — скриптована, Redis — `fakeredis`, підміна через `app.dependency_overrides` ([tests/test_api.py](tests/test_api.py)). У CI ([.github/workflows/evals.yml](.github/workflows/evals.yml)) на кожен push у будь-яку гілку запускаються `pytest` і збирання Docker-образу. Тести API проганяються всередині контейнера поруч з Redis з compose. Платні RAG evals запускаються лише для `main`.
 
 ## Встановлення

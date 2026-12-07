@@ -66,7 +66,7 @@ def test_ask_then_cache_hit_for_normalized_question(env):
     client, agent, _ = env([final("Code freeze — 5 робочих днів.")])
     r1 = client.post("/ask", json={"question": "Скільки триває code freeze?"}, headers=KEY).json()
     r2 = client.post("/ask", json={"question": "  скільки   триває CODE freeze "}, headers=KEY).json()
-    assert r1["cached"] is False and r2["cached"] is True
+    assert r1["cached"] is False and r2["cached"] is True and r2["tokens_cached"] == 0
     assert r2["answer"] == r1["answer"] and r1["trace_id"] != r2["trace_id"]
     assert len(agent.llm.calls) == 1      # друга відповідь — з кешу, модель не викликалась
 
@@ -225,3 +225,12 @@ def test_concurrent_requests_are_not_serialized(env, tmp_path):
     elapsed, codes = asyncio.run(go())
     assert codes == [200] * 10
     assert elapsed < 1.5
+
+
+def test_ui_page_served_without_key_and_has_no_secrets(env):
+    """Сторінка відкривається без ключа (ключ вводять на ній), але дані — лише через захищені ендпоінти."""
+    client, _, _ = env([final("ok")])
+    r = client.get("/")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "/ask/stream" in r.text and "X-API-Key" in r.text and KEY["X-API-Key"] not in r.text
+    assert client.get("/metrics").status_code == 401
