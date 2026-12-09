@@ -7,7 +7,7 @@ AI-система, яка аналізує релізну документаці
 
 **Зміст:** [Проблема і користувач](#проблема-і-користувач) · [Швидкий старт](#швидкий-старт) · [Приклади запитів](#приклади-запитів) · [Архітектура](#архітектура-крок-5) · [Ключові цифри](#ключові-цифри) · [Обмеження](#обмеження) · далі — деталі по кейсах 1–4 · звіт: [REPORT.md](REPORT.md)
 
-**Презентація (пітч 10.12.2026):** [слайди](https://claude.ai/artifact/Xa6BzQaqXKcLi4pL2Y8saa) · скриншоти демо — [docs/pitch/screenshots/](docs/pitch/screenshots/) · one-pager — [docs/onepager/onepager_release_intelligence.pdf](docs/onepager/onepager_release_intelligence.pdf)
+**Презентація (пітч 10.12.2026):** [слайди PDF](docs/pitch/pitch_slides.pdf) · [онлайн-версія](https://claude.ai/artifact/Xa6BzQaqXKcLi4pL2Y8saa) · скриншоти демо — [docs/pitch/screenshots/](docs/pitch/screenshots/) · one-pager — [docs/onepager/onepager_release_intelligence.pdf](docs/onepager/onepager_release_intelligence.pdf)
 
 ## Проблема і користувач
 
