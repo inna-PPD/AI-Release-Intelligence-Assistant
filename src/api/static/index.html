@@ -28,6 +28,7 @@
   input, textarea, button { font: inherit; color: inherit; }
   input[type=password], input[type=text] { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
            padding: 6px 10px; width: 210px; }
+  #key { width: 290px; }   /* підказка пояснює, який саме ключ вводити — перевіряючий бачить сторінку вперше */
   button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
@@ -104,7 +105,7 @@
   </div>
   <div class="spacer"></div>
   <span class="muted" id="health"><span class="dot"></span>перевіряю…</span>
-  <input type="password" id="key" placeholder="API-ключ (X-API-Key)" autocomplete="off">
+  <input type="password" id="key" placeholder="Ключ з API_KEYS у .env (після «demo:»)" title="Ключ клієнта API: те, що в .env після API_KEYS=demo:. Не ключ OpenRouter." autocomplete="off">
   <button id="saveKey">Зберегти</button>
 </header>
 
@@ -221,7 +222,7 @@ function headers() { return { "Content-Type": "application/json", "X-API-Key": a
 async function errorText(r) {
   let body; try { body = await r.json(); } catch { body = {}; }
   const d = body.detail ?? body;
-  if (r.status === 401) return ["Немає доступу (401)", "Перевірте API-ключ угорі праворуч (він має бути в API_KEYS у .env)."];
+  if (r.status === 401) return ["Немає доступу (401)", "Перевірте API-ключ угорі праворуч: це частина після «demo:» у рядку API_KEYS файлу .env (не ключ OpenRouter). Після зміни .env перезапустіть сервер."];
   if (r.status === 400 && d.error === "guardrail_input") return ["Запит заблоковано guardrail'ом (400)", `${d.detail} · причина: ${d.reason}`];
   if (r.status === 422) return ["Некоректний запит (422)", "Питання має бути від 3 до 2000 символів."];
   if (r.status === 429) return [d.error === "budget" ? "Добовий бюджет ключа вичерпано (429)" : "Забагато запитів (429)",
@@ -232,7 +233,7 @@ async function errorText(r) {
 
 // ---------- запит через SSE (/ask/stream): кроки агента й текст з'являються в міру роботи
 async function ask(question) {
-  if (!apiKey) { $("key").focus(); addMsg("bot error", `<div class="title">Потрібен API-ключ</div>Введіть ключ угорі праворуч.`); return; }
+  if (!apiKey) { $("key").focus(); addMsg("bot error", `<div class="title">Потрібен API-ключ</div>Введіть ключ угорі праворуч і натисніть «Зберегти». Це ключ клієнта, який ви самі задали в <code>.env</code>: якщо там <code>API_KEYS=demo:abc123</code>, введіть <code>abc123</code>. Ключ OpenRouter сюди <b>не</b> вводьте: він лишається на сервері.`); return; }
   addMsg("user", esc(question));
   const bot = addMsg("bot", `<div class="steps"></div><div class="answer cursor"></div>`);
   const stepsEl = bot.querySelector(".steps"), ansEl = bot.querySelector(".answer");

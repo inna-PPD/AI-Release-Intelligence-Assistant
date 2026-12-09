@@ -16,6 +16,12 @@ models:
     client: openrouter
     id: anthropic/claude-haiku-5.5
     price_per_1m_tokens: { input: 0.10, output: 0.50, cached_input: 0.01 }
+  compare_opus:
+    # лише для порівняння вартості з платформою (Copilot Studio): той самий агент на топовій моделі.
+    # Не production: агент працює на provider. Ціни openrouter.ai/api/v1/models станом на 09.12.2026
+    client: openrouter
+    id: anthropic/claude-opus-5.5
+    price_per_1m_tokens: { input: 4.00, output: 20.00, cached_input: 0.20 }
   local:
     client: ollama
     id: qwen2.5:7b-instruct   # при < 16 ГБ RAM: qwen2.5:3b-instruct
